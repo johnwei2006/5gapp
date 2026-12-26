@@ -547,7 +547,7 @@ static void startGatewayOTA(netCtx_t* ctx, void *arg) {
 		 
 	EventOTAUpgradeArg_t* notify = (EventOTAUpgradeArg_t*)arg;
 
-	ConfigInfo_t *gw_config_info = ConfigGetInfo();
+	const ConfigInfo_t *gw_config_info = ConfigGetInfo();
 
 	memset(s_otaFileMD5, 0 ,sizeof(s_otaFileMD5));
 	memset(s_otaFileVersion, 0, sizeof(s_otaFileVersion));
@@ -691,7 +691,7 @@ void CSStart(void)
     }
     CUTaskSchdule(task);
 
-    ConfigInfo_t *pConfig = ConfigGetInfo();
+    const ConfigInfo_t *pConfig = ConfigGetInfo();
     netCtxPlatformCfg_t platformConfig;
     platformConfig.keepAliveInterval = pConfig->keepaliveInterval;
 	
@@ -723,7 +723,10 @@ void CSStart(void)
 	g_tCoreService.Ctx->pri->event_Lock = netCtxLock;
 	g_tCoreService.Ctx->pri->event_UnLock = netCtxUnLock;
    
-	NetCtxSetPlatformCfg(g_tCoreService.Ctx, &platformConfig);
+	if (NetCtxSetPlatformCfg(g_tCoreService.Ctx, &platformConfig) != MQTTASYNC_SUCCESS) {
+        LOGERR("Cannot initialize MQTT client");
+        exit(EXIT_FAILURE);
+    }
 	NetServiceInitialize(g_tCoreService.Ctx);
 	NetOTAServiceInit(g_tCoreService.Ctx);
     NetCtxConnectionManagerStart(g_tCoreService.Ctx);

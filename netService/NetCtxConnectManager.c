@@ -36,60 +36,41 @@ static void GetTimeFormatStr(char * buf, uint32_t len)
     strftime(buf, len, "%Y-%m-%d %H:%M:%S", info_t);
 }
 
-static void ctxOnlineMessage(netCtx_t* ctx)
+static void add_modem_id(json_item_t *json, const char *key, const char *path)
 {
-	char buf[128] = {0};
-	uint8_t ver[16] = {'\0'};
-	FILE *fp;
-	uint32_t freqgroup;
+    char value[128];
+    FILE *fp = fopen(path, "r");
+    if (!fp) {
+        return;
+    }
+    if (fgets(value, sizeof(value), fp)) {
+        value[strcspn(value, "\r\n")] = '\0';
+        if (*value) {
+            json_item_add_subitem(json, J_CREATE_S(key, value));
+        }
+    }
+    fclose(fp);
+}
 
-	srand((uint32_t)time(NULL) * 10);
-	snprintf(buf, sizeof(buf), "%d", rand());
-
-	json_item_t* json = json_item_create(JSON_OBJECT, NULL);
-	json_object_item_add_subitem(json, J_CREATE_S(T_CMD, T_WILL));
-	json_object_item_add_subitem(json, J_CREATE_S(T_MID, buf));
-
-	memset(buf, 0, sizeof(buf));
-	GetTimeFormatStr(buf, sizeof(buf));
-	json_object_item_add_subitem(json, J_CREATE_S("time", buf));
-
-	fp = fopen("./f03xx/imei", "r");
-	if (fp) {
-		memset(buf, 0, sizeof(buf));
-
-		fread(buf, 1, sizeof(buf), fp);
-		json_object_item_add_subitem(json, J_CREATE_S("imei", buf));
-		fclose(fp);
-	}
-
-	fp = fopen("./f03xx/iccid", "r");
-	if (fp) {
-		memset(buf, 0, sizeof(buf));
-
-		fread(buf, 1, sizeof(buf), fp);
-		json_object_item_add_subitem(json, J_CREATE_S("iccid", buf));
-		fclose(fp);
-	}
-
-	json_object_item_add_subitem(json, J_CREATE_S("kbp_v", "0.0.0.1"));
-
-	freqgroup = ConfigGetInfoFreqGroup();
-	json_object_item_add_subitem(json, J_CREATE_I("freqgroup", freqgroup));
-
-	fp = fopen("VERSION", "r");
-	if (fp) {
-		memset(buf, 0, sizeof(buf));
-
-		fread(buf, 1, 100, fp);
-		int ret = sscanf(buf, "%s", ver);
-		json_object_item_add_subitem(json, J_CREATE_S("version", ver));
-		fclose(fp);
-	}
-
-	json_object_item_add_subitem(json, J_CREATE_S("status", "connect"));
-
-	NetCtxJHSendJson(ctx, json, GW_ONLINE_MSG, 1, 2,true);
+static json_item_t *status_frame(const char *status)
+{
+    const ConfigInfo_t *config = ConfigGetInfo();
+    char buf[128] = {0};
+    snprintf(buf, sizeof(buf), "%d", rand());
+    json_item_t *json = json_item_create(JSON_OBJECT, NULL);
+    json_item_add_subitem(json, J_CREATE_S(T_CMD, T_WILL));
+    json_item_add_subitem(json, J_CREATE_S(T_MID, buf));
+    GetTimeFormatStr(buf, sizeof(buf));
+    json_item_add_subitem(json, J_CREATE_S("time", buf));
+    add_modem_id(json, "imei", "./f03xx/imei");
+    add_modem_id(json, "iccid", "./f03xx/iccid");
+    json_item_add_subitem(json, J_CREATE_S("kbp_v", "0.0.0.1"));
+    json_item_add_subitem(json, J_CREATE_I("freqgroup", config->freqgroup));
+    if (config->version[0]) {
+        json_item_add_subitem(json, J_CREATE_S("version", config->version));
+    }
+    json_item_add_subitem(json, J_CREATE_S("status", status));
+    return json;
 }
 
 static void onConnect(void* context, MQTTAsync_successData* response) {
@@ -110,7 +91,7 @@ static void onConnect(void* context, MQTTAsync_successData* response) {
 	NetCtxPriSubRebootNotify(context);
 	NetCtxPriSubHeartbeatNotify(context);
 	/* Send MQTT online message */
-	ctxOnlineMessage(context);
+	NetCtxJHSendJson(ctx, status_frame("connect"), GW_ONLINE_MSG, 1, 2, true);
 }
 
 static void ctxConnlost(void* context, char* cause)
@@ -173,72 +154,17 @@ static int ctxMsgReceive(void* context, char* topicName, int topicLen, MQTTAsync
 	return ret;
 }
 
-static char* ctxAssembleWillFrame(void)
+static char *ctxAssembleWillFrame(void)
 {
-	char buf[128] = {0};
-	uint8_t ver[16] = {'\0'};
-	FILE *fp;
-	uint32_t freqgroup;
-
-	srand((uint32_t)time(NULL) * 10);  
-	snprintf(buf, sizeof(buf), "%d", rand());
-
-	json_item_t* json = json_item_create(JSON_OBJECT, NULL);
-	json_object_item_add_subitem(json, J_CREATE_S(T_CMD, T_WILL));
-	json_object_item_add_subitem(json, J_CREATE_S(T_MID, buf));
-
-	memset(buf, 0, sizeof(buf));
-	GetTimeFormatStr(buf, sizeof(buf));
-	json_object_item_add_subitem(json, J_CREATE_S("time", buf));
-
-	fp = fopen("./f03xx/imei", "r");
-	if (fp) {
-		memset(buf, 0, sizeof(buf));
-
-		fread(buf, 1, sizeof(buf), fp);
-		json_object_item_add_subitem(json, J_CREATE_S("imei", buf));
-		fclose(fp);
-	}
-
-	fp = fopen("./f03xx/iccid", "r");
-	if (fp) {
-		memset(buf, 0, sizeof(buf));
-
-		fread(buf, 1, sizeof(buf), fp);
-		json_object_item_add_subitem(json, J_CREATE_S("iccid", buf));
-		fclose(fp);
-	}
-
-	json_object_item_add_subitem(json, J_CREATE_S("kbp_v", "0.0.0.1"));
-
-	freqgroup = ConfigGetInfoFreqGroup();
-	json_object_item_add_subitem(json, J_CREATE_I("freqgroup", freqgroup));
-
-	fp = fopen("VERSION", "r");
-	if (fp) {
-		memset(buf, 0, sizeof(buf));
-
-		fread(buf, 1, 100, fp);
-		int ret = sscanf(buf, "%s", ver);
-		json_object_item_add_subitem(json, J_CREATE_S("version", ver));
-		fclose(fp);
-	}
-
-	json_object_item_add_subitem(json, J_CREATE_S("status", "disconnect"));
-
-	uint16_t textlen = (uint16_t)json_item_eval_parse_text_len(json);
-	char* text = malloc(sizeof(uint8_t) * textlen + 1);
-	if (text) {
-		json_item_parse_to_text(json, text);
-	} else {
-#ifndef __WIN__
-		system("reboot");
-#endif
-	}
-
-	json_item_destroy(json);
-
-	return text;
+    json_item_t *json = status_frame("disconnect");
+    char *text = malloc((size_t)json_item_eval_parse_text_len(json) + 1);
+    if (!text) {
+        LOGERR("Cannot allocate MQTT will frame");
+        exit(EXIT_FAILURE);
+    }
+    json_item_parse_to_text(json, text);
+    json_item_destroy(json);
+    return text;
 }
 
 bool NetCtxServiceIsOnline(void* context)

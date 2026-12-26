@@ -22,21 +22,45 @@
 
 static void* s_MainThreadWatchdog = NULL;
 
-extern void* lpf_main(void*);
+extern int lpf_main(int argc, char **argv);
+
+static void *packet_forwarder(void *unused)
+{
+    (void)unused;
+    char program[] = "lora-gateway";
+    char *argv[] = {program, NULL};
+    int status = lpf_main(1, argv);
+    fprintf(stderr, "Packet forwarder stopped (status=%d)\n", status);
+    exit(status);
+}
 
 static void startLPF(void)
 {
     pthread_t pid;
  
-    if (pthread_create(&pid, NULL, lpf_main, (void*)NULL) != 0) {
+    if (pthread_create(&pid, NULL, packet_forwarder, NULL) != 0) {
         _CULogPrintf("Packet forwarder thread create failed.\n");
         exit(EXIT_FAILURE);
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    ConfigInit();
+    const bool check = argc >= 2 && strcmp(argv[1], "--check-config") == 0;
+    if (argc != 1 && (!check || argc > 3)) {
+        fprintf(stderr, "Usage: %s [--check-config [path]]\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    const char *path = argc == 3 ? argv[2] : "global_conf.json";
+    if (ConfigLoad(path, "VERSION") != 0) {
+        return EXIT_FAILURE;
+    }
+    if (check) {
+        printf("Gateway config OK: group=%u control_hz=%u\n",
+               ConfigGetInfoFreqGroup(), GetInfoCtrChannelFreq());
+        return EXIT_SUCCESS;
+    }
     _CULogPrintf("(Build %s) \nAPP Version: %s\n",
         __DATE__" "__TIME__, ConfigGetInfo()->version);
 

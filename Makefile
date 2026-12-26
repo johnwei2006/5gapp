@@ -45,3 +45,15 @@ output/obj/%.o: %.c Makefile output/obj/flags
 
 clean:
 	rm -rf output/obj output/tests output/lora-gateway
+
+HOSTFLAGS := -std=gnu99 -g -O1 -pthread $(INCLUDES) -Wall -Werror=implicit-function-declaration
+.PHONY: test sanitize
+test:
+	@mkdir -p output/tests
+	$(HOSTCC) $(HOSTFLAGS) $(SAN) tests/config.c Config.c lora_pkt_fwd/parson.c -lm -o output/tests/config
+	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	cp tests/gateway.json "$$tmp/input.json"; cd "$$tmp"; \
+	"$(CURDIR)/output/tests/config" input.json; cmp input.json "$(CURDIR)/tests/gateway.json"
+
+sanitize:
+	$(MAKE) test SAN="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"

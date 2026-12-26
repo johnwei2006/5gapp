@@ -1,0 +1,16 @@
+{
+  // Only fields consumed by ConfigLoad. Not a hardware deployment file.
+  "gwConf": {
+    "projectid": "example",
+    "gatewayid": "102c53dd001",
+    "serverAddress": "tcp://127.0.0.1:1883",
+    "keepaliveInterval": 60,
+    "heartbeatInterval": 120,
+    "enableGPS": false,
+    "fakeGPS": [31, 121, 8]
+  },
+  "SX130x_conf": {
+    "radio_0": {"freq": 472200000},
+    "radio_1": {"freq": 473000000}
+  }
+}

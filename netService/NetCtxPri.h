@@ -27,6 +27,29 @@ typedef struct WaitRespMsg_st
 	CULIST_ENTRY(struct WaitRespMsg_st);
 } WaitRespMsg_t;
 
+#define TOPIC_CAPACITY 128
+typedef struct {
+    MQTTAsync Client;
+    MQTTAsync_connectOptions conopts;
+    MQTTAsync_disconnectOptions disc_opts;
+    char topic_gw_fault_uplink[TOPIC_CAPACITY];
+    char topic_gw_msg_uplink[TOPIC_CAPACITY];
+    char topic_gw_msg_resp[TOPIC_CAPACITY];
+    char topic_gw_msg_ota_resp[TOPIC_CAPACITY];
+    char topic_gw_msg_node_ota_resp[TOPIC_CAPACITY];
+    char topic_gw_msg_will[TOPIC_CAPACITY];
+    char topic_gw_msg_history_uplink[TOPIC_CAPACITY];
+    char topic_gw_msg_reboot_resp[TOPIC_CAPACITY];
+    char topic_gw_msg_heartbeat_uplink[TOPIC_CAPACITY];
+    char topic_ns_msg_resp[TOPIC_CAPACITY];
+    char topic_ns_msg_downlink[TOPIC_CAPACITY];
+    char topic_ns_opt_downlink[TOPIC_CAPACITY];
+    char topic_ns_ota_notify[TOPIC_CAPACITY];
+    char topic_ns_node_ota_nofify[TOPIC_CAPACITY];
+    char topic_ns_reboot_nodify[TOPIC_CAPACITY];
+    char topic_ns_heartbeat_resp[TOPIC_CAPACITY];
+} MqttState;
+
 typedef struct netCtxPri_st {
     bool startConnct;
     uint8_t timezone;
@@ -52,47 +75,7 @@ typedef struct netCtxPri_st {
         EventOTAUpgradeArg_t  tOtaUpdateArg;
     }OTA;
 
-    struct {
-        MQTTAsync Client;
-        MQTTAsync_connectOptions conopts;
-        MQTTAsync_disconnectOptions disc_opts;
-        /* uc: user client, include gateway, node, control device and sensor device
-         * #define    GW_FAULT_UPLINK          "kebai/v301/uc/21020401/102c53dd001/66"
-         * #define    GW_MSG_UPLINK            "kebai/v301/uc/21020401/102c53dd001/67"
-         * #define    GW_MSG_RESP              "kebai/v301/uc/21020401/102c53dd001/65"
-         * #define    GW_MSG_WILLTOPIC         "kebai/v301/uc/21020401/102c53dd001/69"
-	     * #define    GW_MSG_OTA_RESP_UPLINK   "kebai/v301/uc/21020401/102c53dd001/64" 
-         * #define    GW_MSG_HISTORY_UPLINK    "kebai/v301/uc/21020401/102c53dd001/70"
-         * #define    GW_MSG_OTA_NODE_RESP     "kebai/v301/uc/21020401/102c53dd001/63"
-         * #define    GW_MSG_REBOOT_GW_RESP    "kebai/v301/uc/21020401/102c53dd001/71"
-         * #define    GW_CMD_HEARTBEAT_UPLINK  "kebai/v301/uc/21020401/102c53dd001/72"
-        */
-        const char* topic_gw_fault_uplink;
-        const char* topic_gw_msg_uplink;
-        const char* topic_gw_msg_resp;
-        const char* topic_gw_msg_will;
-        const char* topic_gw_msg_ota_resp;
-        const char* topic_gw_msg_node_ota_resp; 
-        const char* topic_gw_msg_history_uplink;
-        const char* topic_gw_msg_reboot_resp;
-        const char* topic_gw_msg_heartbeat_uplink;
-        /* cp: cloud platform
-         * #define    NS_NOTE_OTA_NOTIFY       "kebai/v301/cp/21020401/102c53dd001/13"
-         * #define    NS_OTA_NOTIFY            "kebai/v301/cp/21020401/102c53dd001/14"
-         * #define    NS_MSG_RESP              "kebai/v301/cp/21020401/102c53dd001/15"
-         * #define    NS_MSG_DOWNLINK          "kebai/v301/cp/21020401/102c53dd001/17"
-         * #define    NS_OPT_DOWNLINK          "kebai/v301/cp/21020401/102c53dd001/18"
-         * #define    NS_OPT_REBOOT            "kebai/v301/cp/21020401/102c53dd001/21"
-         * #define NS_CMD_GW_HEARTBEAT_RESP    "kebai/v301/cp/21020401/102c53dd001/22"
-        */
-        const char* topic_ns_msg_resp;
-        const char* topic_ns_msg_downlink;
-        const char* topic_ns_opt_downlink;
-		const char* topic_ns_node_ota_nofify;
-        const char* topic_ns_ota_notify;
-        const char* topic_ns_reboot_nodify;
-        const char* topic_ns_heartbeat_resp;
-    } MqttItem_t;
+    MqttState MqttItem_t;
 } netCtxPri_t;
 
 int NetCtxPriSubMsgDownLink(netCtx_t* ctx);
