@@ -9,7 +9,7 @@
 #ifndef _CORESERVICEINTERNAL_H
 #define _CORESERVICEINTERNAL_H
 #include "Common.h"
-#include "config.h"
+#include "Config.h"
 #include "Util/MD5.h"
 #include "./Util/SoftdWdg.h"
 #include "DBService.h"

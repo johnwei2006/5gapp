@@ -12,8 +12,9 @@
 #define  EN_APPTEST_DEBUG               0
 /*ActWave insert queue highest priority switch enable */
 #define  EN_ACT_PRIORITY                1
-/* history sql_db swtich enbale*/
-#define  EN_HISTORY_SQLDB               0                      
+#ifndef EN_HISTORY_SQLDB
+#define EN_HISTORY_SQLDB 0
+#endif
 
 #define MFILE ""
 #define mprintf _CULogPrintf

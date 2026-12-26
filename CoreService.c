@@ -138,6 +138,7 @@ static void* networkMonitoThread(void* arg)
     }
 }
 
+#if EN_HISTORY_SQLDB > 0
 static void historyUplinkHandle(void) {
 
 	int n = 0;
@@ -200,6 +201,8 @@ static void historyUplinkHandle(void) {
 		json_item_destroy(rxpkJson);
 	}
 }
+
+#endif
 
 static void queue_node_destory(void *node) {
 	
