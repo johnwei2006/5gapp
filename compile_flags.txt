@@ -1,0 +1,14 @@
+-std=gnu99
+-I.
+-IUtil
+-IUtil/crclib
+-Imqtt
+-Ilibtools/inc
+-Ilibloragw/inc
+-Ilibloragw/src
+-Ilibhttp/inc
+-Ilora_pkt_fwd/inc
+-InetService
+-Isqlite
+-Ilora
+-Itest
