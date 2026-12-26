@@ -1722,14 +1722,9 @@ void thread_up(void) {
             }
             printf("\r\n");
    	
-           int state = LORA_UpdateResp(p->payload, p->size);
-
-           if (state != -1) {
-                
-               NetLoRaUpdateProccess(state);
-           
-               continue;
-           }
+            if (NetOTAReceive(p->payload, p->size)) {
+                continue;
+            }
             // printf("================================================================================\r\n");
             /* Only filtering, self collecting and self collecting */
             mtype = p->payload[0];
@@ -2138,7 +2133,7 @@ void thread_up(void) {
         /* MODIFY for MQTT */
         pthread_mutex_lock(&mx_meas_up);
 
-        CSLoraLPFSend(buff_up + 12);
+        CSLoraLPFSend((const char *)buff_up + 12);
 
         clock_gettime(CLOCK_MONOTONIC, &send_time);
         meas_up_dgram_sent += 1;
@@ -2203,7 +2198,7 @@ void thread_down(void) {
     struct timespec recv_time; /* time of return from recv socket call */
 
     /* data buffers */
-    uint8_t buff_down[1000]; /* buffer to receive downstream packets */
+    uint8_t buff_down[CS_DOWNLINK_CAPACITY]; /* buffer to receive downstream packets */
     uint8_t buff_req[12]; /* buffer to compose pull requests */
     int msg_len;
 
@@ -2372,7 +2367,7 @@ void thread_down(void) {
 
         MSFeedSoftWtdInform(s_ThreadDownWatchdog);
 
-        msg_len = CSLoraLPFRecv(buff_down,  sizeof(buff_down) - 1);
+        msg_len = CSLoraLPFRecv(buff_down, sizeof(buff_down));
 
         if (msg_len == -1) {
               

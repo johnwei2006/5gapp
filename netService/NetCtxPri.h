@@ -16,9 +16,7 @@
 #ifdef __WIN__
 #define access    _access
 #endif
-typedef void(*EventHandler_t)(netCtx_t *ctx, uint8_t evt, void *arg);
-typedef void(*EventOtaHandler_t)(netCtx_t* ctx,uint32_t upgrad_time, void* arg);
-typedef void(*EventMutexLock_t)(void);
+typedef bool(*EventHandler_t)(netCtx_t *ctx, uint8_t evt, void *arg);
 typedef struct WaitRespMsg_st
 {
 	uint32_t mid;
@@ -53,7 +51,8 @@ typedef struct {
 typedef struct netCtxPri_st {
     bool startConnct;
     uint8_t timezone;
-    uint8_t reconnCount;
+    pthread_mutex_t connectionLock;
+    unsigned reconnCount;
     uint32_t mid;
     uint64_t reconnTime;
     uint64_t lastServerStatusTime;
@@ -62,16 +61,9 @@ typedef struct netCtxPri_st {
     WaitRespMsg_t waitRespMsgList;
     int waitHbRespFailCount;  /* heartbeat uplink no response fail count*/
     EventHandler_t eventHandler;
-    EventMutexLock_t event_Lock;
-    EventMutexLock_t event_UnLock;
     struct {
 
-        OTA_STATUS  otastatus;
-        bool     startdownload;
-        bool     startupgrate;
-        uint8_t  retriesCnt;
-        uint16_t timeout;
-        EventOtaHandler_t eventOtaHandler;
+        char *id;
         EventOTAUpgradeArg_t  tOtaUpdateArg;
     }OTA;
 

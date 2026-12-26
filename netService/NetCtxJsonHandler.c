@@ -12,558 +12,305 @@
  * 2023-1-12     XuHaiChun      Modify Heartbeat send period
  */
 #include "NetCtxPri.h"
-#include "NetUtil.h"
 #include "NetCtxPublic.h"
-#include "NetOTAService.h"
-#include "../DBService.h"
 
-#define DEF_WAITRESP_TIMEOUT			8000
-#define DEF_WAITRESP_FAILURE_CNT        3  /* heartbeat max count process exit */       	    		
+#define WAIT_TIMEOUT_MS 8000
+#define HEARTBEAT_FAILURE_LIMIT 3
 
-static pthread_mutex_t s_mx_meas = PTHREAD_MUTEX_INITIALIZER;
+/* MQTT callbacks and task polling share this list. Never call application
+ * handlers or the MQTT client while holding the list mutex. */
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
-typedef struct {
-	char *index;
-	void(*funcEntry)(void* context, int size, void* json);
-} FUNCENTRY_T;
-
-static const char* ctxGetMid(netCtx_t* ctx)
+static const char *destination(const MqttState *m, uint8_t type)
 {
-	return NetNumToString(ctx->pri->mid++);
+    switch (type) {
+    case WAIT_RESP_UPLINK: return m->topic_gw_msg_uplink;
+    case WAIT_RESP_FAULT: return m->topic_gw_fault_uplink;
+    case GW_UNCONFIRM_RESP: return m->topic_gw_msg_resp;
+    case GW_ONLINE_MSG: return m->topic_gw_msg_will;
+    case GW_UNCONFIRM_OTA_RESP: return m->topic_gw_msg_ota_resp;
+    case GW_UNCONFIRM_NODE_OTA_RESP: return m->topic_gw_msg_node_ota_resp;
+    case GW_UNCONFIRM_REBOOT_RESP: return m->topic_gw_msg_reboot_resp;
+    case GW_UNCONFIRM_HISTORY_UPLINK: return m->topic_gw_msg_history_uplink;
+    case GW_CONFIRM_HEARTBEAT_UPLINK: return m->topic_gw_msg_heartbeat_uplink;
+    default: return NULL;
+    }
 }
 
-static json_item_t* NetCtxJsonBuild(netCtx_t *ctx, const char* cmd, const char* mid, const char* to)
+int NetCtxJHSendJson(netCtx_t *ctx, json_item_t *item, uint8_t type,
+                     uint8_t retained, uint8_t qos, bool freeJson)
 {
-	json_item_t* json = json_item_create(JSON_OBJECT, NULL); 
-	
-	if (cmd) {
-		
-		json_object_item_add_subitem(json, J_CREATE_S(T_CMD, cmd));
-	}
-	
-	json_object_item_add_subitem(json, J_CREATE_S(T_MID, mid ? mid : ctxGetMid(ctx)));
+    MqttState *mqtt = &ctx->pri->MqttItem_t;
+    const char *topic = destination(mqtt, type);
+    int length = item ? json_item_eval_parse_text_len(item) : 0;
+    char *text = topic && length > 0 ? malloc((size_t)length + 1) : NULL;
+    if (text) {
+        json_item_parse_to_text(item, text);
+    }
+    if (freeJson) {
+        json_item_destroy(item);
+    }
+    if (!text) {
+        return -1;
+    }
 
-	return json;	
-}
-
-static void ctxOnSend(void* context, MQTTAsync_successData* response)
-{
-	int ret = -1;
-	
-	netCtx_t* ctx = (netCtx_t*)context;
-
-	if (ctx->pri->connStatus == NETDEF_SERVER_STATUS_OUTLINE) {
-		CULog("Warn: mqtt send fail.\n");
-	}
-}
-
-uint32_t NetCtxGetNextMid(netCtx_t* ctx)
-{
-	return ctx->pri->mid;
-}
-
-int NetCtxJHSendJson(netCtx_t* ctx, json_item_t* item, uint8_t type, uint8_t retained, uint8_t qos, bool freeJson)
-{  
-    int rc = -1;
-
-	MQTTAsync_responseOptions opts = MQTTAsync_responseOptions_initializer;
-	MQTTAsync_message pubmsg = MQTTAsync_message_initializer;
-
-	opts.onSuccess = ctxOnSend;
-	opts.context = ctx;
-
-	uint16_t textlen = (uint16_t)json_item_eval_parse_text_len(item);
-
-	char* text = malloc(sizeof(uint8_t) * textlen + 1);
-
-	if (text) {
-		json_item_parse_to_text(item, text);
-		
-		CULog("uplink msg = %s ", text);
-		pubmsg.payload = text;
-		pubmsg.payloadlen = strlen(text);
-		pubmsg.qos = qos;
-		pubmsg.retained = retained;
-	} else {
-		exit(EXIT_FAILURE);
-	}
-
-	if (freeJson) {
-
-		json_item_destroy(item);
-	}
-
-	if (type == WAIT_RESP_UPLINK) {
-
-		CULog("gateway send wait response uplink message into cloud platform");
-		rc = MQTTAsync_sendMessage(ctx->pri->MqttItem_t.Client, ctx->pri->MqttItem_t.topic_gw_msg_uplink, &pubmsg, &opts);
-
-	} else if (type == WAIT_RESP_FAULT) {
-
-		CULog("gateway fault into cloud paltform");
-		rc = MQTTAsync_sendMessage(ctx->pri->MqttItem_t.Client, ctx->pri->MqttItem_t.topic_gw_fault_uplink, &pubmsg, &opts);
-
-	} else if (type == GW_UNCONFIRM_RESP) {
-
-		rc = MQTTAsync_sendMessage(ctx->pri->MqttItem_t.Client, ctx->pri->MqttItem_t.topic_gw_msg_resp, &pubmsg, &opts);
-		CULog("gateway downlink unconfirm resp into cloud paltform");
-
-	} else if (type == GW_ONLINE_MSG) {
-
-		rc = MQTTAsync_sendMessage(ctx->pri->MqttItem_t.Client, ctx->pri->MqttItem_t.topic_gw_msg_will, &pubmsg, &opts);
-		CULog("gateway online message into cloud paltform");
-
-	}else if (type == GW_UNCONFIRM_OTA_RESP) {
-		
- 		rc = MQTTAsync_sendMessage(ctx->pri->MqttItem_t.Client, ctx->pri->MqttItem_t.topic_gw_msg_ota_resp, &pubmsg, &opts);
-	    CULog("gateway unconfirm ota resp message into cloud paltform");
-	}
-	else if (type == GW_UNCONFIRM_NODE_OTA_RESP) {
-		
-		rc = MQTTAsync_sendMessage(ctx->pri->MqttItem_t.Client, ctx->pri->MqttItem_t.topic_gw_msg_node_ota_resp, &pubmsg, &opts);
-		CULog("gateway unconfirm node ota resp message into cloud paltform");
-	}
-	else if (type == GW_UNCONFIRM_REBOOT_RESP) {
-		
-		rc = MQTTAsync_sendMessage(ctx->pri->MqttItem_t.Client, ctx->pri->MqttItem_t.topic_gw_msg_reboot_resp, &pubmsg, &opts);
-		CULog("gateway unconfirm gw reboot resp message into cloud paltform");
-		
-	}else if(type == GW_UNCONFIRM_HISTORY_UPLINK) {
-
-		rc = MQTTAsync_sendMessage(ctx->pri->MqttItem_t.Client, ctx->pri->MqttItem_t.topic_gw_msg_history_uplink, &pubmsg, &opts);
-		CULog("gateway unconfirm gw off-line history message into cloud paltform");
-		
-	}else if (type == GW_CONFIRM_HEARTBEAT_UPLINK) {
-
-		rc = MQTTAsync_sendMessage(ctx->pri->MqttItem_t.Client, ctx->pri->MqttItem_t.topic_gw_msg_heartbeat_uplink, &pubmsg, &opts);
-		CULog("gateway confirm gw heartbeat keepalive message send into cloud paltform");
-
-	}else {
-		
-		CULog("invaild send topic!!!");
-	}
-
-	free(text);
-
+    MQTTAsync_message message = MQTTAsync_message_initializer;
+    message.payload = text;
+    message.payloadlen = length;
+    message.qos = qos;
+    message.retained = retained;
+    int rc = MQTTAsync_sendMessage(mqtt->Client, topic, &message, NULL);
+    free(text);
+    if (rc != MQTTASYNC_SUCCESS) {
+        LOGERR("MQTT publish failed: type=%u rc=%d", type, rc);
+    }
     return rc;
 }
 
-static int NetCtxSendWaitRespJson(netCtx_t* ctx, uint8_t type, uint32_t mid, json_item_t* json)
+static json_item_t *envelope(const char *cmd, const char *mid)
 {
-	int rc = -1;
-
-	WaitRespMsg_t* msg =  malloc(sizeof(WaitRespMsg_t));
-
-	if (msg) {
-		msg->mid = mid;
-		msg->msgType = type;
-		msg->time = CUTickMS();
-		
-		pthread_mutex_lock(&s_mx_meas);
-		CUListAdd(&ctx->pri->waitRespMsgList, msg);
-		pthread_mutex_unlock(&s_mx_meas);
-
-		rc = NetCtxJHSendJson(ctx, json, type, 0,0,true);
-	}
-	else {
-#ifndef _WIN__
-		system("reboot");
-#endif
-	}
-
-	return rc;
+    json_item_t *json = json_item_create(JSON_OBJECT, NULL);
+    if (cmd) {
+        json_item_add_subitem(json, J_CREATE_S(T_CMD, cmd));
+    }
+    json_item_add_subitem(json, J_CREATE_S(T_MID, mid));
+    return json;
 }
 
-static int SendUnconfirmRespJson(netCtx_t* ctx, uint8_t type,json_item_t* json)
+static uint8_t take_pending(netCtxPri_t *pri, uint32_t mid)
 {
-	int rc = -1;
-
-	rc = NetCtxJHSendJson(ctx, json, type, 0,1,true);
-
-	return rc;
+    uint8_t type = WAIT_RESP_MSG_NONE;
+    pthread_mutex_lock(&lock);
+    WaitRespMsg_t *msg;
+    CUListForeach(&pri->waitRespMsgList, msg) {
+        if (msg->mid == mid) {
+            type = msg->msgType;
+            CUListDel(msg);
+            free(msg);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return type;
 }
 
-static void delWaitRespMsg(WaitRespMsg_t* msg)
+int NetCtxJsonSendUplink(netCtx_t *ctx, json_item_t *array, const char *cmd, uint32_t *out)
 {
-	pthread_mutex_lock(&s_mx_meas);
-	CUListDel(msg);
-    pthread_mutex_unlock(&s_mx_meas);
-	
-	free(msg);
+    netCtxPri_t *pri = ctx->pri;
+    uint32_t mid = pri->mid++; /* Sole producer: main loop. */
+    char id[16];
+    snprintf(id, sizeof(id), "%u", mid);
+    json_item_t *json = envelope(cmd, id);
+    if (array) {
+        json_item_add_subitem(json, array);
+    }
+    if (strcmp(cmd, T_HISTORY_UPLINK) == 0) {
+        return NetCtxJHSendJson(ctx, json, GW_UNCONFIRM_HISTORY_UPLINK, 0, 1, true);
+    }
+    uint8_t type = WAIT_RESP_UPLINK;
+    if (strcmp(cmd, T_KEEPALIVE) == 0) {
+        type = GW_CONFIRM_HEARTBEAT_UPLINK;
+    } else if (strcmp(cmd, T_FAULT) == 0) {
+        type = WAIT_RESP_FAULT;
+    }
+    WaitRespMsg_t *pending = malloc(sizeof(*pending));
+    if (!pending) {
+        json_item_destroy(json);
+        return -1;
+    }
+    pending->mid = mid;
+    pending->msgType = type;
+    pending->time = CUTickMS();
+    pthread_mutex_lock(&lock);
+    CUListAdd(&pri->waitRespMsgList, pending);
+    pthread_mutex_unlock(&lock);
+
+    int rc = NetCtxJHSendJson(ctx, json, type, 0, 0, true);
+    if (rc != MQTTASYNC_SUCCESS) {
+        take_pending(pri, mid);
+    } else if (out) {
+        *out = mid;
+    }
+    return rc;
 }
 
-static void ctxHandleRespMsg(void* context, int size, void* arg)
+static void response(netCtx_t *ctx, const char *id)
 {
-	json_item_t* json = (json_item_t*)arg;
-	json_item_t* subitem = json_item_get_subitem_by_name(json, T_MID);
-
-	if (!subitem) {
-
-		return;
-	}
-
-    uint32_t  mid = (uint32_t)NetStringToNum(json_item_get_string_value(subitem));
-	uint8_t   msgType = WAIT_RESP_MSG_NONE;
-
-	WaitRespMsg_t* msg;
-
-	netCtx_t* ctx = (netCtx_t*)context;
-
-	CUListForeach(&ctx->pri->waitRespMsgList, msg) {
-	
-		if (msg->mid == mid) {
-		
-			msgType = msg->msgType;
-
-			delWaitRespMsg(msg);
-
-			break;
-		}
-
-	}
-
-	if (msgType == WAIT_RESP_UPLINK) {
-#if GW_NETCTX_ENABLE_LOG > 0		
-		CULog("recv uplink resp mid=%d", mid);
-#endif	
-		if(ctx->pri->eventHandler) {
-
-			ctx->pri->eventHandler(ctx, EVENT_RECV_UPLINK_RESP, &mid);
-		}
-	}else if(msgType == GW_CONFIRM_HEARTBEAT_UPLINK) {
-
-		ctx->pri->eventHandler(ctx, EVENT_RECV_HEARTBEAT_RESP, &mid);
-	}
-}
-
-static void ctxHandleMsgDownlink(void* context, int size, void* arg)
-{
-	json_item_t* json = (void*)arg;
-	netCtx_t* ctx = (netCtx_t*)context; 
-
-    char* mid = json_item_get_string_value(json_item_get_subitem_by_name(json, T_MID));
-
-	json_item_t* txpkjson = json_item_get_subitem_by_name(json, T_TXPK);
-	json_item_t* resp = NetCtxJsonBuild(ctx, T_RESP, mid, NULL);
-
-    /* Send resp into cloud paltform */
-    SendUnconfirmRespJson(ctx, GW_UNCONFIRM_RESP, resp);
-
-    CULog("send downlink resp mid=%s", mid);
-
-    /* Send downlink into node */
-    if (ctx->pri->eventHandler) {
-        ctx->pri->eventHandler(ctx, EVENT_RECV_DOWNLINK_RESP, txpkjson);
-    } else {        
-		CULog("event send downlink resp failed.");
+    if (!id || !*id || strlen(id) > 10 || id[strspn(id, "0123456789")]) {
+        return;
+    }
+    unsigned long long n = strtoull(id, NULL, 10);
+    if (n > UINT32_MAX) {
+        return;
+    }
+    uint32_t mid = (uint32_t)n;
+    uint8_t type = take_pending(ctx->pri, mid);
+    if (type == WAIT_RESP_UPLINK && ctx->pri->eventHandler) {
+        ctx->pri->eventHandler(ctx, EVENT_RECV_UPLINK_RESP, &mid);
+    } else if (type == GW_CONFIRM_HEARTBEAT_UPLINK) {
+        pthread_mutex_lock(&lock);
+        ctx->pri->waitHbRespFailCount = 0;
+        pthread_mutex_unlock(&lock);
     }
 }
 
-static void ctxHandleOptCtrlDownlink(void* context, int size, void* arg)
+static void reply(netCtx_t *ctx, const char *mid, bool reboot)
 {
-	json_item_t* json = (json_item_t*)arg;
-	netCtx_t* ctx = (netCtx_t*)context;
-	const char* mid = json_item_get_string_value(json_item_get_subitem_by_name(json, T_MID));
+    json_item_t *json = envelope(reboot ? NULL : T_RESP, mid);
+    if (reboot) {
+        json_item_add_subitem(json, J_CREATE_S(T_STATUS, "1"));
+        json_item_add_subitem(json, J_CREATE_S(T_GRSSI, "28"));
+    }
+    NetCtxJHSendJson(ctx, json, GW_UNCONFIRM_RESP, 0, 1, true);
+}
 
-	json_item_t* txpkjson = json_item_get_subitem_by_name(json, T_TXPK);
-	json_item_t* resp = NetCtxJsonBuild(ctx, T_RESP, mid, NULL);
+static void ota_notify(netCtx_t *ctx, JSON_Object *obj, bool node)
+{
+    if (NetOTABusy()) {
+        LOGERR("OTA already in progress");
+        return;
+    }
+    EventOTAUpgradeArg_t ota = {0};
+    const char *version = json_object_get_string(obj, T_VER);
+    const char *url = json_object_get_string(obj, "url");
+    const char *id = json_object_get_string(obj, T_ID);
+    const char *md5 = json_object_get_string(obj, "md5");
+    const char *transport = json_object_get_string(obj, "sendtype");
+    double type = json_object_get_number(obj, T_TYPE);
+    if (!version || !*version || strlen(version) >= sizeof(ota.version) ||
+        !url || !*url || !id || !*id || !md5 || strlen(md5) != 32 ||
+        !transport || strcmp(transport, "http") ||
+        json_value_get_type(json_object_get_value(obj, T_TYPE)) != JSONNumber ||
+        (node ? !IS_UPDATE_NODE_TYPE(type) : type != OTA_TYPE_GW_APP)) {
+        LOGERR("Invalid OTA notification");
+        return;
+    }
+    ota.type = (OTA_TYPE_E)type;
+    strcpy(ota.version, version);
+    ota.firmware.md5 = md5;
+    ota.firmware.url = url;
+    ota.firmware.mid = id;
 
-	SendUnconfirmRespJson(ctx, GW_UNCONFIRM_RESP, resp);
+    if (node) {
+        JSON_Array *ids = json_object_get_array(obj, "ndIds");
+        size_t count = json_array_get_count(ids);
+        if (!count || count > UINT8_MAX || strlen(version) != 12 ||
+            strspn(version, "0123456789") != 12) {
+            return;
+        }
+        for (size_t i = 0; i < count; ++i) {
+            const char *addr = json_array_get_string(ids, i);
+            if (!addr || strlen(addr) != 8 || strspn(addr, "0123456789abcdefABCDEF") != 8) {
+                return;
+            }
+        }
+        LORA_UpdateSetNodeVersion(ota.version, ctx);
+        LORA_UpdateSetNodeType(ota.type);
+        Node_ClearList();
+        for (size_t i = 0; i < count; ++i) {
+            if (!Node_Add2List(json_array_get_string(ids, i))) {
+                Node_ClearList();
+                return;
+            }
+        }
+    }
+    reply(ctx, id, false);
+    ctx->pri->eventHandler(ctx, node ? EVENT_RECV_NODE_OTA_NOTIFY : EVENT_RECV_GW_OTA_NOTIFY, &ota);
+}
 
-    if (ctx->pri->eventHandler) {
-        ctx->pri->eventHandler(ctx, EVENT_RECV_OPTCTRL_REQ, txpkjson);
+static void dispatch(netCtx_t *ctx, const char *topic, JSON_Object *obj)
+{
+    MqttState *m = &ctx->pri->MqttItem_t;
+    bool node = strcmp(topic, m->topic_ns_node_ota_nofify) == 0;
+    if (node || strcmp(topic, m->topic_ns_ota_notify) == 0) {
+        ota_notify(ctx, obj, node);
+        return;
+    }
+    const char *id = json_object_get_string(obj, T_MID);
+    char numeric[16];
+    if (json_value_get_type(json_object_get_value(obj, T_MID)) == JSONNumber) {
+        double value = json_object_get_number(obj, T_MID);
+        if (!(value >= 0 && value <= UINT32_MAX && value == trunc(value))) {
+            return;
+        }
+        snprintf(numeric, sizeof(numeric), "%u", (uint32_t)value);
+        id = numeric;
+    }
+    if (!id || !*id) {
+        return;
+    }
+    if (!strcmp(topic, m->topic_ns_msg_resp) || !strcmp(topic, m->topic_ns_heartbeat_resp)) {
+        response(ctx, id);
+    } else if (!strcmp(topic, m->topic_ns_reboot_nodify)) {
+        reply(ctx, id, true);
+        ctx->pri->eventHandler(ctx, EVENT_RECV_GW_REBOOT_NODIFY, NULL);
     } else {
-        CULog("event recv optctrl downlink resp failed.");
+        bool opt = !strcmp(topic, m->topic_ns_opt_downlink);
+        JSON_Value *tx = json_object_get_value(obj, T_TXPK);
+        if ((!opt && strcmp(topic, m->topic_ns_msg_downlink)) || !json_value_get_object(tx)) {
+            return;
+        }
+        char packet[CS_DOWNLINK_CAPACITY];
+        if (json_serialize_to_buffer(tx, packet, sizeof(packet)) != JSONSuccess) {
+            LOGERR("Cannot serialize downlink");
+            return;
+        }
+        uint8_t event = opt ? EVENT_RECV_OPTCTRL_REQ : EVENT_RECV_DOWNLINK_RESP;
+        if (ctx->pri->eventHandler(ctx, event, packet)) {
+            reply(ctx, id, false);
+        }
     }
 }
 
-static void ctxHandleNodeOtaNotify(void* context, int size, void *arg) {
-
-	netCtx_t* ctx = (netCtx_t*)context;
-
-	JSON_Value* root_val = (JSON_Value*)arg;
-	
-	EventOTAUpgradeArg_t  OtaPara;
-
-	if (!root_val) {
-		
-		return;
-	}
-
-	memset(&OtaPara, 0, sizeof(EventOTAUpgradeArg_t));
-	
-	OtaPara.sendtype = json_object_get_string(json_value_get_object(root_val), "sendtype");
-	OtaPara.type = json_object_get_number(json_value_get_object(root_val), "type");
-	OtaPara.firmware.md5 = json_object_get_string(json_value_get_object(root_val), "md5");
-	
-	const char* version = json_object_get_string(json_value_get_object(root_val), "version");
-
-	printf("version %s", version);
-	if (strlen(version) < VERSION_LEN_MAX){
-
-//		memset(OtaPara.version,0, VERSION_LEN_MAX);
-		strncpy(OtaPara.version, version, strlen(version) + 1);
-	}
-	else {
-		
-		return;
-	}
-
-	OtaPara.firmware.url = json_object_get_string(json_value_get_object(root_val), "url");
-	OtaPara.firmware.urlLenth = (int)json_object_get_number(json_value_get_object(root_val), "urlLength");
-	OtaPara.firmware.mid = json_object_get_string(json_value_get_object(root_val), "id");
-
-	JSON_Array* array_root = json_object_get_array(json_value_get_object(root_val), "ndIds");
-
-	OtaPara.firmware.node.addr_cnt = (uint16_t)json_array_get_count(array_root);
-	
-	json_item_t* resp = NetCtxJsonBuild(ctx, T_RESP, OtaPara.firmware.mid, NULL);
-
-	SendUnconfirmRespJson(ctx, GW_UNCONFIRM_RESP, resp);
-
-#if 0
-	if (ctx->pri->OTA.startupgrate) {
-
-		NetOTAUpdateStatus(ctx, OtaPara.type, OTA_STATUS_UPGRAD_BUSY);
-
-		return;
-	}
-
-	ctx->pri->OTA.startupgrate = true; 
-#endif
-
-	if (IS_UPDATE_NODE_TYPE(OtaPara.type)) {
-		
-		CULog("OtaPara.version %s\r\n", OtaPara.version);
-		LORA_UpdateSetNodeVersion(OtaPara.version, ctx);
-		LORA_UpdateSetNodeType(OtaPara.type);
-
-		LORA_UpdateSetEnd();
-		Node_ClearList();
-
-		for (uint16_t i = 0; i < OtaPara.firmware.node.addr_cnt; i++) {
-
-			if (json_array_get_string(array_root, i)) {
-				
-				Node_Add2List(json_array_get_string(array_root, i));
-			}
-
-		}
-
-		Node_Print();
-		
-	}
-	else {
-	
-		return;
-	}
-
-	if (ctx->pri->eventHandler) {
-	
-	ctx->pri->eventHandler(ctx, EVENT_RECV_NODE_OTA_NOTIFY, &OtaPara);
-	
-	}else {
-		CULog("event recv  Ota notify failed.");
-	}
-}
-
-static void ctxHandleOtaNotify(void* context, int size, void* arg) {
-
-	json_item_t* json = (json_item_t*)arg;
-	netCtx_t* ctx = (netCtx_t*)context;
-
-	EventOTAUpgradeArg_t  OtaPara;
-	
-	memset(&OtaPara, 0, sizeof(EventOTAUpgradeArg_t));
-	OtaPara.sendtype = json_item_get_string_value(json_item_get_subitem_by_name(json, "sendtype"));
-	OtaPara.type = json_item_get_int32_value(json_item_get_subitem_by_name(json, "type"));
-	OtaPara.firmware.md5 = json_item_get_string_value(json_item_get_subitem_by_name(json, "md5"));
-	memset(OtaPara.version, 0, VERSION_LEN_MAX);
-	strncpy(OtaPara.version, json_item_get_string_value(json_item_get_subitem_by_name(json, "version")), VERSION_LEN_MAX);
-	OtaPara.firmware.url = json_item_get_string_value(json_item_get_subitem_by_name(json, "url"));
-	OtaPara.firmware.urlLenth = json_item_get_int32_value(json_item_get_subitem_by_name(json, "urlLength"));
-	OtaPara.firmware.mid = json_item_get_string_value(json_item_get_subitem_by_name(json, "id"));
-
-	json_item_t* resp = NetCtxJsonBuild(ctx, T_RESP, OtaPara.firmware.mid, NULL);
-
-	SendUnconfirmRespJson(ctx, GW_UNCONFIRM_RESP,resp);
-
-#if 0
-	if (ctx->pri->OTA.startupgrate) {
-
-		NetOTAUpdateStatus(ctx, ctx->pri->OTA.tOtaUpdateArg.type, OTA_STATUS_UPGRAD_BUSY);
-
-		return;
-	}
-#endif
-
-	CULog("version = % s, url = % s", OtaPara.version, OtaPara.firmware.url);
-
-	if (ctx->pri->eventHandler) {
-
-		ctx->pri->eventHandler(ctx, EVENT_RECV_GW_OTA_NOTIFY, &OtaPara);
-	}
-	else {
-		CULog("event recv  Ota notify failed.");
-	}
-
-}
-
-static void ctxHandleRebootNotify(void* context, int size, void* arg) {
-
-	json_item_t* json = (json_item_t*)arg;
-	netCtx_t* ctx = (netCtx_t*)context;
-
-//  json_item_t* resp = NetCtxJsonBuild(ctx, T_RESP, OtaPara.firmware.mid, NULL);
-	const char* mid = json_item_get_string_value(json_item_get_subitem_by_name(json, T_MID));
-	json_item_t* resp = NetCtxJsonBuild(ctx, NULL, mid, NULL);
-	json_object_item_add_subitem(resp, J_CREATE_S(T_STATUS, "1"));
-	json_object_item_add_subitem(resp, J_CREATE_S(T_GRSSI, "28"));
-
-	SendUnconfirmRespJson(ctx, GW_UNCONFIRM_REBOOT_RESP, resp);
-	
-	if (ctx->pri->eventHandler) {
-
-		ctx->pri->eventHandler(ctx, EVENT_RECV_GW_REBOOT_NODIFY, &mid);
-	}
-}
-
-static const FUNCENTRY_T s_funcentrytbl[] = {
-	/* Macro definition value isn't used, eg. NS_CMD_MSG_RESP */
-	{NS_CMD_MSG_RESP,      ctxHandleRespMsg},
-	{NS_CMD_MSG_DOWNLINK,  ctxHandleMsgDownlink},
-	{NS_CMD_OPT_DOWNLINK,  ctxHandleOptCtrlDownlink},
-	{NS_CMD_GW_OTA_NOTIFY,   ctxHandleOtaNotify},
-	{NS_CMD_NODE_OTA_NOTIFY, ctxHandleNodeOtaNotify},
-	{NS_CMD_GW_REBOOT_NODIFY, ctxHandleRebootNotify},
-	{NS_CMD_HEARTBEAT_RESP,   ctxHandleRespMsg},
-};
-
-void NetCtxJHhandeJsonText(netCtx_t* ctx, const char *cmd, int payloadlen, void *payload)
+void NetCtxJHhandeJsonText(netCtx_t *ctx, const char *topic, int length, void *payload)
 {
-	json_item_t* item;
-	JSON_Value* root_val;
-
-	root_val  = json_parse_string_with_comments(payload);
-	
-	if (root_val) {
-		
-		item = json_item_parse_from_text(payload);
-
-		if (item) {
-			
-			if (strcmp(cmd, ctx->pri->MqttItem_t.topic_ns_msg_resp) == 0) {
-				s_funcentrytbl[0].funcEntry(ctx, payloadlen, item);
-			}
-			else if (strcmp(cmd, ctx->pri->MqttItem_t.topic_ns_msg_downlink) == 0) {
-				s_funcentrytbl[1].funcEntry(ctx, payloadlen, item);
-			}
-			else if (strcmp(cmd, ctx->pri->MqttItem_t.topic_ns_opt_downlink) == 0) {
-				s_funcentrytbl[2].funcEntry(ctx, payloadlen, item);
-			}
-			else if (strcmp(cmd, ctx->pri->MqttItem_t.topic_ns_ota_notify) == 0) {
-				s_funcentrytbl[3].funcEntry(ctx, payloadlen, item);
-			}
-			else if (strcmp(cmd, ctx->pri->MqttItem_t.topic_ns_node_ota_nofify) == 0) {
-
-				s_funcentrytbl[4].funcEntry(ctx, payloadlen, root_val);
-			}
-			else if (strcmp(cmd, ctx->pri->MqttItem_t.topic_ns_reboot_nodify) == 0) {
-
-				s_funcentrytbl[5].funcEntry(ctx, payloadlen, item);
-			}
-			else if (strcmp(cmd, ctx->pri->MqttItem_t.topic_ns_heartbeat_resp) == 0) {
-			
-				s_funcentrytbl[6].funcEntry(ctx, payloadlen, item);
-			}
-			else {
-
-				LOGERR("Warn: Invaild downlink topic.!!!");
-			}
-		}else {
-		
-			json_value_free(root_val);
-			return;
-		}
-	}else {
-	
-#if GW_NETCTX_ENABLE_LOG > 0
-		LOGERR("Warn:parse fail.!!!");
-#endif
-		return;
-	}
-
-	json_value_free(root_val);
-	json_item_destroy(item);
+    if (!ctx || !ctx->pri || !ctx->pri->eventHandler || !topic || !payload ||
+        length <= 0 || memchr(payload, '\0', (size_t)length)) {
+        return;
+    }
+    char *text = malloc((size_t)length + 1);
+    if (!text) {
+        LOGERR("Cannot copy MQTT payload");
+        return;
+    }
+    memcpy(text, payload, (size_t)length);
+    text[length] = '\0';
+    JSON_Value *root = json_parse_string(text);
+    free(text);
+    JSON_Object *obj = json_value_get_object(root);
+    if (obj) {
+        dispatch(ctx, topic, obj);
+    } else {
+        LOGERR("Invalid MQTT JSON");
+    }
+    json_value_free(root);
 }
 
-int NetCtxJsonSendUplink(netCtx_t* ctx, void* msg, const char* cmd)
+void NetCtxJsonHandlerPoll(netCtx_t *ctx)
 {
-    int rc = -1;
-	json_item_t* newjson;
-	
-	uint32_t  retMID = ctx->pri->mid;
-	const char* mid = ctxGetMid(ctx);
-
-	json_item_t* Json = (json_item_t*)msg;
-
-	newjson = NetCtxJsonBuild(ctx, cmd, mid, NULL);
-
-    if (newjson && Json) {
-
-		if (strcmp(cmd, T_KEEPALIVE) != 0) {
-
-			json_item_add_subitem(newjson, Json);
-		}
-
-		if (strcmp(cmd, T_UPLINK) == 0) {
-			rc = NetCtxSendWaitRespJson(ctx, WAIT_RESP_UPLINK, retMID, newjson);
-		} else if (strcmp(cmd, T_FAULT) == 0) {
-			rc = NetCtxSendWaitRespJson(ctx, WAIT_RESP_FAULT, retMID, newjson);
-		}else if (strcmp(cmd, T_HISTORY_UPLINK) == 0) {
-			rc = SendUnconfirmRespJson(ctx, GW_UNCONFIRM_HISTORY_UPLINK, newjson);
-		}else if (strcmp(cmd, T_KEEPALIVE) == 0) {
-			rc = NetCtxSendWaitRespJson(ctx, GW_CONFIRM_HEARTBEAT_UPLINK, retMID, newjson);
-		}
-	}
-
-	return rc;
+    netCtxPri_t *pri = ctx->pri;
+    pthread_mutex_lock(&lock);
+    uint64_t now = CUTickMS();
+    WaitRespMsg_t *msg;
+    CUListForeach(&pri->waitRespMsgList, msg) {
+        if (now - msg->time < WAIT_TIMEOUT_MS) {
+            break;
+        }
+        if (msg->msgType == GW_CONFIRM_HEARTBEAT_UPLINK) {
+            ++pri->waitHbRespFailCount;
+        }
+        CUListDel(msg);
+        free(msg);
+    }
+    int failures = pri->waitHbRespFailCount;
+    pthread_mutex_unlock(&lock);
+    if (failures > HEARTBEAT_FAILURE_LIMIT) {
+        LOGERR("Heartbeat response timeout");
+        exit(EXIT_FAILURE);
+    }
 }
 
-void NetCtxJsonHandlerPoll(netCtx_t* ctx)
+void NetCtxJsonHandle_Init(netCtx_t *ctx)
 {
-	int n = 0;
-
-	WaitRespMsg_t *waitRespMsg;
-
-	if (ctx) {
-		CUListForeach(&ctx->pri->waitRespMsgList, waitRespMsg) {
-			if (CUTickMS() - waitRespMsg->time >= DEF_WAITRESP_TIMEOUT) {
-
-				if (waitRespMsg->msgType == GW_CONFIRM_HEARTBEAT_UPLINK) {
-					  
-					ctx->pri->waitHbRespFailCount++;
-				}
-
-				delWaitRespMsg(waitRespMsg);
-		
-				if (ctx->pri->waitHbRespFailCount > DEF_WAITRESP_FAILURE_CNT) {
-
-					ctx->pri->waitHbRespFailCount = 0;
-			
-					CULog("WARN:waitHbRespFailCount > %d,  connStatus(%d) system exit!!!", DEF_WAITRESP_FAILURE_CNT, ctx->pri->connStatus);
-					exit(EXIT_FAILURE);
-				}
-				
-				break;
-			}
-		}
-	}
+    CUListInit(&ctx->pri->waitRespMsgList);
 }
-
-void NetCtxJsonHandle_Init(netCtx_t* ctx)
-{
-	CUListInit(&ctx->pri->waitRespMsgList);
-}
-
-/************************ (C) COPYRIGHT 2021 SHANDONG KEBAI.LTD *******************END OF FILE******/

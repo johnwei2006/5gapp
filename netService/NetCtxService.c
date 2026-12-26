@@ -14,62 +14,39 @@
 #include  "NetCtxConnectManager.h"
 #include  "NetNtpService.h" 
 
-#define      DEFAULT_SECOND_UNIT          (1000)
-#define		 DEFAULT_KEEPALIVE_PERIOD     (5 * DEFAULT_SECOND_UNIT) /*5s*/
-#define      DEFAULT_RECONNNECT_TIME      (5 * DEFAULT_SECOND_UNIT) /*5s*/
-#define		 DEFAULT_RETRIES_MAXCOUNT      3
-#define	     DEFAULT_BUFFER_SIZE		   32
-#define      DEFAULT_RECONNECT_MAX         48 //(5 * 48= 240s)
-
-typedef struct NetHeartbeatItem_st {
-	uint32_t mid;
-	uint64_t sendTime;
-	char jsonStr[DEFAULT_BUFFER_SIZE];
-	CULIST_ENTRY(struct NetHeartbeatItem_st);
-} NetHeartbeatItem_t;
+#define RECONNECT_MS 5000
+#define RECONNECT_LIMIT 48
 
 static MQTTAsync_connectOptions			s_tMqttconnectInfo =    MQTTAsync_connectOptions_initializer;
 static MQTTAsync_disconnectOptions	    s_tMqttdisconnet_opts = MQTTAsync_disconnectOptions_initializer;
-static NetHeartbeatItem_t			    s_tUplinkHeartbeatList;
-static netCtx_t                         *s_net_context;
-
-netCtx_t *NetCtxServiceCreate(void) {
-	
-	netCtx_t* ctx = NULL;
-
-	ctx = malloc(sizeof(netCtx_t));
-	
-	if (ctx) {
-		
-		ctx->pri = malloc(sizeof(netCtxPri_t));
-
-		if (ctx->pri) {
-			memset(ctx->pri, 0, sizeof(netCtxPri_t));
-			return ctx;
-		}
-		else {
-			
-			free(ctx);
-			ctx = NULL;
-		}
-	}
-
-	return NULL;
+netCtx_t *NetCtxServiceCreate(void)
+{
+    netCtx_t *ctx = malloc(sizeof(*ctx));
+    if (!ctx) {
+        return NULL;
+    }
+    ctx->pri = malloc(sizeof(*ctx->pri));
+    if (!ctx->pri) {
+        free(ctx);
+        return NULL;
+    }
+    memset(ctx->pri, 0, sizeof(*ctx->pri));
+    if (pthread_mutex_init(&ctx->pri->connectionLock, NULL)) {
+        free(ctx->pri);
+        free(ctx);
+        return NULL;
+    }
+    return ctx;
 }
 
-void NetCtxServiceDestory(netCtx_t *ctx) {
-
-	if (ctx) {
-		
-		if (ctx->pri) {
-			
-			free(ctx->pri);
-			ctx->pri = NULL;
-		}
-
-		free(ctx);
-		ctx = NULL;
-	}
+void NetCtxServiceDestory(netCtx_t *ctx)
+{
+    if (ctx) {
+        pthread_mutex_destroy(&ctx->pri->connectionLock);
+        free(ctx->pri->OTA.id);
+        free(ctx->pri);
+        free(ctx);
+    }
 }
 
 int NetCtxSetPlatformCfg(netCtx_t *ctx, netCtxPlatformCfg_t *cfg)
@@ -119,69 +96,55 @@ int NetCtxSetPlatformCfg(netCtx_t *ctx, netCtxPlatformCfg_t *cfg)
                             MQTTCLIENT_PERSISTENCE_NONE, NULL);
 }
 
-void NetCtxSetEventHandler(netCtx_t* ctx, EventHandler_t eventHandleFunc) {
-
-	ctx->pri->eventHandler = eventHandleFunc;
+void NetCtxSetEventHandler(netCtx_t *ctx, EventHandler_t handler)
+{
+    ctx->pri->eventHandler = handler;
 }
 
-	
-void NetCtxServiceBackPoll(netCtx_t* ctx) {
-	if (ctx && ctx->pri) {
-		
-		if (ctx->pri->connStatus == NETDEF_SERVER_STATUS_CS_UNCONNECTE || ctx->pri->connStatus == NETDEF_SERVER_STATUS_OUTLINE) {
- 	
-			if (ctx->pri->reconnTime < CUTickMS()) {
+void NetCtxServiceBackPoll(netCtx_t *ctx)
+{
+    netCtxPri_t *pri = ctx->pri;
+    uint64_t now = CUTickMS();
+    pthread_mutex_lock(&pri->connectionLock);
+    bool offline = pri->connStatus == NETDEF_SERVER_STATUS_CS_UNCONNECTE ||
+                   pri->connStatus == NETDEF_SERVER_STATUS_OUTLINE;
+    if (!offline || now < pri->reconnTime) {
+        pthread_mutex_unlock(&pri->connectionLock);
+        return;
+    }
+    pri->reconnTime = now + RECONNECT_MS;
+    unsigned attempts = ++pri->reconnCount;
+    pthread_mutex_unlock(&pri->connectionLock);
 
-				ctx->pri->reconnTime = CUTickMS() + DEFAULT_RECONNNECT_TIME;
-				ctx->pri->reconnCount++;
-			
-				if (ctx->pri->reconnCount > DEFAULT_RECONNECT_MAX) {
-#ifndef __WIN__
-					system("reboot");
-					
-#endif
-				}
-				/*mqtt client reconnect*/
-				NetCtxConnectionManagerStart(ctx);
-			
-				CULog("mqtt client start reconnect(%d)", ctx->pri->reconnCount);
-			}
-     	
-		}
-
-	}
+    if (attempts > RECONNECT_LIMIT) {
+        system("reboot");
+    }
+    NetCtxConnectionManagerStart(ctx);
+    CULog("MQTT reconnect attempt %u", attempts);
 }
 
-void NetCtxServiceHandlePoll(netCtx_t* ctx) {
-
-	NetCtxJsonHandlerPoll(ctx);
+void NetCtxServiceHandlePoll(netCtx_t *ctx)
+{
+    NetCtxJsonHandlerPoll(ctx);
 }
 
-static void keepalive_taskHandle(void* arg) {
-	
-	NetCtxJsonSendUplink(s_net_context, (void *)1, T_KEEPALIVE);
+static void heartbeat(void *arg)
+{
+    CUTask_t *task = arg;
+    NetCtxJsonSendUplink(task->userdata2, NULL, T_KEEPALIVE, NULL);
 }
 
-void NetServiceInitialize(netCtx_t* ctx) {
-	
-	uint32_t send_keepliave_period;
-
-	NetCtxJsonHandle_Init(ctx);
-	NetNtpServiceInitialize(ctx);
-#if GW_HEARTBEAT_ENABLE > 0
-#ifdef __WIN__
-	send_keepliave_period = DEFAULT_KEEPALIVE_PERIOD;
-#else 
-	send_keepliave_period = ctx->platformCfg.heartbeatInterval * DEFAULT_SECOND_UNIT;
-#endif
-	printf("send_keepliave_period = %d\r\n", send_keepliave_period);
-	s_net_context = ctx;
-	CUTask_t* keepalive_task = CUTaskCreate(keepalive_taskHandle, send_keepliave_period, 1, s_net_context, CU_PRIORITYLOW);
-	if (!keepalive_task) {
-		LOGERR("Create keepalive_task failed.");
-		exit(EXIT_FAILURE);
-	}
-	CUTaskSchdule(keepalive_task);
+void NetServiceInitialize(netCtx_t *ctx)
+{
+    NetCtxJsonHandle_Init(ctx);
+    NetNtpServiceInitialize(ctx);
+#if GW_HEARTBEAT_ENABLE
+    uint32_t period = ctx->platformCfg.heartbeatInterval * 1000u;
+    CUTask_t *task = CUTaskCreate(heartbeat, period, 1, ctx, CU_PRIORITYLOW);
+    if (!task) {
+        LOGERR("Cannot create heartbeat task");
+        exit(EXIT_FAILURE);
+    }
+    CUTaskSchdule(task);
 #endif
 }
-/************************ (C) COPYRIGHT 2021 SHANDONG KEBAI.LTD *******************END OF FILE******/

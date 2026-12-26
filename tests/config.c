@@ -25,7 +25,7 @@ int main(int argc, char **argv)
     assert(ConfigGetInfoFreqGroup() == 1 && GetInfoCtrChannelFreq() == 476700000);
 
     const char *bad[] = {
-        "{}", "not json", "{\"gwConf\":{}}",
+        "{}", "not json", "{} trailing", "{\"gwConf\":{}}",
 #define GW "{\"gwConf\":{\"projectid\":\"abc\",\"serverAddress\":\"localhost\","
 #define RADIO "},\"SX130x_conf\":{\"radio_0\":{\"freq\":470600000},\"radio_1\":{\"freq\":471400000}}}"
         GW "\"gatewayid\":\"123xyz\"" RADIO,

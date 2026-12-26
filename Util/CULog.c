@@ -77,8 +77,6 @@ static void setupLog(void)
 
     #ifdef ENABLE_LOG_WRITE_TO_FILE
         CULogSetExtLogFile(filePath);
-    #else
-        #warning Disable log write to file
     #endif
 #endif
 }
@@ -92,17 +90,18 @@ static uint32_t getms(void)
 #else
     struct timeval tv;
     gettimeofday(&tv, NULL);
-    return tv.tv_usec % 1000;
+    return tv.tv_usec / 1000;
 #endif
 }
 
 const char *_CULogTimeStr(void)
 {
-    static char str[1024];
+    static __thread char str[1024];
     char timeStr[100];
     time_t t = time(NULL);
 
-    strftime(timeStr, sizeof(timeStr), "%F %T", localtime(&t));
+    struct tm local;
+    strftime(timeStr, sizeof(timeStr), "%F %T", localtime_r(&t, &local));
     sprintf(str, "%s.%03u", timeStr, getms());
     return str;
 }
@@ -172,7 +171,7 @@ void _CULogPrintf(const char *fmt, ...)
 	    char out[10240];
 	    va_list va;     //��������� �������ָ�������ָ��
 	    va_start(va, fmt);//��VA_START���ʼ�������ն����VA_LIST������
-	    vsprintf(out, fmt, va);
+	    vsnprintf(out, sizeof(out), fmt, va);
 	    va_end(va);
         LogItem_t* logItem = NULL;
         logItem = malloc(sizeof(LogItem_t));
@@ -188,6 +187,8 @@ void _CULogPrintf(const char *fmt, ...)
             strcpy(logItem->str, out);
         } else {
             free(logItem);
+            fprintf(stderr, "Cannot allocate log message\n");
+            return;
         }
 	  
 	    pthread_mutex_lock(&g_logItemListLock);

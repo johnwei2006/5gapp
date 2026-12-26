@@ -20,7 +20,7 @@ typedef struct CUTask_st {
     uint64_t span;
     uint64_t execTime;
     CUTaskEventHandler_t handler;
-    void *userdata;
+    CUTaskEventHandler_t delayed;
     void *userdata2;
     CULIST_ENTRY(struct CUTask_st);
 } CUTask_t;

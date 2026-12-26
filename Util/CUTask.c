@@ -1,98 +1,66 @@
-/*
- * CU abbreviation is Core User
- */
+/* Producers may schedule from any thread. Only the main loop runs handlers
+ * and destroys tasks. A detached task has both links set to NULL. */
 #include <pthread.h>
-
-#include "../Common.h"
-#include "../Config.h"
 #include "CUTask.h"
 
-static CUTask_t g_tasks;
-static pthread_mutex_t g_taskLock;
+static CUTask_t tasks;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
 void CUTaskInit(void)
 {
-    int ret;
+    CUListInit(&tasks);
+}
 
-    CUListInit(&g_tasks);
-
-    if (ret = pthread_mutex_init(&g_taskLock, NULL) != 0) {
-        LOGERR("Create g_taskLock failed, ret = %d.", ret);
-        exit(EXIT_FAILURE);
+static void detach(CUTask_t *task)
+{
+    if (task->next) {
+        CUListDel(task);
+        task->next = task->prev = NULL;
     }
-}
-
-static void lock(void)
-{
-    pthread_mutex_lock(&g_taskLock);
-}
-
-static void unlock(void)
-{
-    pthread_mutex_unlock(&g_taskLock);
 }
 
 void CUTaskHandle(void)
 {
-    char quit = 1;
+    pthread_mutex_lock(&lock);
     CUTask_t *task;
-    CUTask_t *execTask = NULL;
-
-    lock();
-    CUListForeach(&g_tasks, task) {
+    CUListForeach(&tasks, task) {
         task->polled = 0;
     }
-    unlock();
 
-    do {
-        quit = 1;
-        execTask = NULL;
-        lock();
-        CUListForeach(&g_tasks, task) {
-            if (!task->polled && CUTickMS() - task->execTime >= task->span) {
-                quit = 0;
-                task->polled = 1;
-                execTask = task;
-                
-                if (task->repeat) {
-                    task->execTime = CUTickMS();
-                }
+    for (;;) {
+        uint64_t now = CUTickMS();
+        CUListForeach(&tasks, task) {
+            if (!task->polled && now - task->execTime >= task->span) {
                 break;
             }
-            task->polled = 1;
         }
-        unlock();
-
-        if (execTask) {
-            if (!execTask->repeat) {
-                CUTaskUnschdule(execTask);
-            }
-           
-            execTask->handler(execTask);
+        if (task == &tasks) {
+            break;
         }
-    } while(!quit);
+        task->polled = 1;
+        if (task->repeat) {
+            task->execTime = now;
+        } else {
+            detach(task);
+        }
+        pthread_mutex_unlock(&lock);
+        task->handler(task);
+        pthread_mutex_lock(&lock);
+    }
+    pthread_mutex_unlock(&lock);
 }
 
-CUTask_t *CUTaskCreate(CUTaskEventHandler_t handler, uint64_t spanms, char repeat, void *arg, enum CUPriority_e pri)
+CUTask_t *CUTaskCreate(CUTaskEventHandler_t handler, uint64_t spanms,
+                       char repeat, void *arg, enum CUPriority_e pri)
 {
-    CUTask_t *task = malloc(sizeof(CUTask_t));
-
+    CUTask_t *task = malloc(sizeof(*task));
     if (task) {
-        memset(task, 0, sizeof(CUTask_t));
-
-        task->handler = handler;
-        task->span = spanms;
-        task->repeat = repeat; 
-        task->userdata2 = arg;
-        if (pri > CU_PRIORITYHIGH) {
-            pri = CU_PRIORITYHIGH;
-        }
-        task->pri = pri;
-
-        return task;
+        *task = (CUTask_t){
+            .handler = handler, .span = spanms, .repeat = repeat,
+            .userdata2 = arg, .pri = pri > CU_PRIORITYHIGH ? CU_PRIORITYHIGH : pri
+        };
     }
-   
-    return NULL;
+    return task;
 }
 
 void CUTaskDestroy(CUTask_t *task)
@@ -103,62 +71,44 @@ void CUTaskDestroy(CUTask_t *task)
 
 void CUTaskSchdule(CUTask_t *task)
 {
-    CUTask_t *pNode;
-    CUTask_t *ret = NULL;
-
+    pthread_mutex_lock(&lock);
     task->execTime = CUTickMS();
-
-    lock();
-
-    ret = CUListFirst(&g_tasks);
-    
-    if (ret) {
-        CUListForeach(&g_tasks, pNode) {
-            
-            if (task == pNode) {
-                
-                pNode->execTime = task->execTime;
-
+    if (!task->next) {
+        CUTask_t *at;
+        CUListForeach(&tasks, at) {
+            if (task->pri > at->pri) {
                 break;
             }
-
-            if (task->pri >= pNode->pri) {
-                CUListAdd(pNode, task);
-                break;
-            }
-        }   
-    } else {
-        CUListAdd(&g_tasks, task);
+        }
+        /* Also inserts when at is the sentinel (lowest priority). */
+        CUListAdd(at, task);
     }
-    
-    unlock();
+    pthread_mutex_unlock(&lock);
 }
 
 void CUTaskUnschdule(CUTask_t *task)
 {
-    lock();
-    CUListDel(task);
-    unlock();
+    pthread_mutex_lock(&lock);
+    detach(task);
+    pthread_mutex_unlock(&lock);
 }
 
-static void tmpHandler(void *arg)
+static void run_once(void *arg)
 {
-    CUTask_t* task = (CUTask_t*)arg;
-
-    void(*func)(void *);
-    
-    void *ud = task->userdata2;
-    func = task->userdata;
-    CUTaskDestroy(task);
-    func(ud);
+    CUTask_t *task = arg;
+    CUTaskDelayDoFunc_t func = task->delayed;
+    void *data = task->userdata2;
+    free(task); /* Already detached under the scheduler lock. */
+    func(data);
 }
 
-void _CUTaskDelayDo(CUTaskDelayDoFunc_t func, uint64_t delayMS, void *userdata, enum CUPriority_e pri)
+void _CUTaskDelayDo(CUTaskDelayDoFunc_t func, uint64_t delayMS, void *data, enum CUPriority_e pri)
 {
-    CUTask_t *task = CUTaskCreate(tmpHandler, delayMS, 0, NULL, pri);
-    task->userdata = (void *)func;
-    task->userdata2 = userdata;
+    CUTask_t *task = CUTaskCreate(run_once, delayMS, 0, data, pri);
+    if (!task) {
+        fprintf(stderr, "Cannot allocate deferred task\n");
+        exit(EXIT_FAILURE);
+    }
+    task->delayed = func;
     CUTaskSchdule(task);
 }
-
-/************************ (C) COPYRIGHT 2021 SHANDONG KEBAI.LTD *******************END OF FILE******/

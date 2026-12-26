@@ -245,12 +245,11 @@ static char * read_file(const char * filename) {
         fclose(fp);
         return NULL;
     }
-    if (fread(file_contents, file_size, 1, fp) < 1) {
-        if (ferror(fp)) {
-            fclose(fp);
-            parson_free(file_contents);
-            return NULL;
-        }
+    if (fread(file_contents, 1, file_size, fp) != file_size ||
+        memchr(file_contents, '\0', file_size)) {
+        fclose(fp);
+        parson_free(file_contents);
+        return NULL;
     }
     fclose(fp);
     file_contents[file_size] = '\0';
@@ -812,16 +811,18 @@ static int json_serialize_to_buffer_r(const JSON_Value *value, char *buf, int le
             return written_total;
         case JSONNumber:
             num = json_value_get_number(value);
-            if (buf != NULL)
-                num_buf = buf;
-            if (num == ((double)(int)num)) /*  check if num is integer */
-                written = sprintf(num_buf, "%d", (int)num);
-            else
-                written = sprintf(num_buf, DOUBLE_SERIALIZATION_FORMAT, num);
+            if (!isfinite(num))
+                return -1;
+            /* The sizing pass and write pass must use the same format.
+             * tmst is an unsigned 32-bit value, not necessarily a signed int. */
+            const char *format = num == trunc(num) ? "%.0f" : DOUBLE_SERIALIZATION_FORMAT;
+            written = snprintf(NULL, 0, format, num);
             if (written < 0)
                 return -1;
-            if (buf != NULL)
+            if (buf != NULL) {
+                snprintf(buf, (size_t)written + 1, format, num);
                 buf += written;
+            }
             written_total += written;
             return written_total;
         case JSONNull:
@@ -876,7 +877,9 @@ static int append_string(char *buf, const char *string) {
     if (buf == NULL) {
         return (int)strlen(string);
     }
-    return sprintf(buf, "%s", string);
+    size_t len = strlen(string);
+    memcpy(buf, string, len + 1);
+    return (int)len;
 }
 
 #undef APPEND_STRING
@@ -909,7 +912,15 @@ JSON_Value * json_parse_string(const char *string) {
     SKIP_WHITESPACES(&string);
     if (*string != '{' && *string != '[')
         return NULL;
-    return parse_value((const char**)&string, 0);
+    JSON_Value *result = parse_value(&string, 0);
+    if (!result)
+        return NULL;
+    SKIP_WHITESPACES(&string);
+    if (*string) {
+        json_value_free(result);
+        return NULL;
+    }
+    return result;
 }
 
 JSON_Value * json_parse_string_with_comments(const char *string) {
@@ -926,7 +937,7 @@ JSON_Value * json_parse_string_with_comments(const char *string) {
         parson_free(string_mutable_copy);
         return NULL;
     }
-    result = parse_value((const char**)&string_mutable_copy_ptr, 0);
+    result = json_parse_string(string_mutable_copy_ptr);
     parson_free(string_mutable_copy);
     return result;
 }

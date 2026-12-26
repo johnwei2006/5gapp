@@ -71,7 +71,7 @@ uint64_t CUTickMS(void)
 #else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    uint64_t n = ts.tv_sec * 1000;
+    uint64_t n = (uint64_t)ts.tv_sec * 1000;
     n += ts.tv_nsec / 1000000UL;
     return n;
 #endif
@@ -107,19 +107,11 @@ const char* doubleToStr(double d)
 
 char* get_local_time(char* time_str, int len, struct timeval* tv)
 {
-    struct tm* localtm;
-    char time_string[40];
-    long milliseconds;
-#if 0
-    //gettimeofday(&tv, NULL);
-    localtm = localtime(&tv->tv_sec);
-    strftime(time_string, sizeof(time_string), "%Y\\%m\\%d %H-%M-%S", localtm); //Format: 2018\12\09 10-52-28.302
-
-    milliseconds = tv->tv_usec / 1000;
-
-    /* 以秒为单位打印格式化后的时间日期，小数点后为毫秒。*/
-    snprintf(time_str, len, "%s.%03ld", time_string, milliseconds);
-#endif
+    struct tm local;
+    if (!time_str || len <= 0 || !tv || !localtime_r(&tv->tv_sec, &local) ||
+        !strftime(time_str, (size_t)len, "%Y-%m-%d %H:%M:%S", &local)) {
+        return "";
+    }
     return time_str;
 }
 
@@ -133,8 +125,7 @@ typedef struct MemItem_st
 }MemItem_t;
 
 static pthread_mutex_t s_memlistLock = PTHREAD_MUTEX_INITIALIZER;
-static char s_memlstInited;
-static MemItem_t s_memlist;
+static MemItem_t s_memlist = {.next = &s_memlist, .prev = &s_memlist};
 
 #if EN_MEMERY_DEBUG > 0
 #undef malloc
@@ -142,13 +133,6 @@ static MemItem_t s_memlist;
 
 void *CUMalloc(size_t size, const char *file, const char *func, int ln)
 {
-    if (!s_memlstInited) {
-        pthread_mutex_lock(&s_memlistLock);
-        CUListInit(&s_memlist);
-        pthread_mutex_unlock(&s_memlistLock);
-        s_memlstInited = 1;
-    }
-
     MemItem_t *item = malloc(sizeof(MemItem_t));
     if (item) {
         item->file = file;
@@ -199,36 +183,5 @@ void CUMemPrint(void)
     printf("###################################################\n");
 }
 #endif 
-
-uint32_t CUGetFileSize(const char *filename) {
-    
-    uint32_t filesize = 0;
-    
-    if (filename) {
-        
-#ifdef __WIN__
-         FILE* fp = fopen(filename, "r");
-         
-         if (!fp) {
-            
-             exit(EXIT_FAILURE);
-         }
-
-         fseek(fp, 0, SEEK_END);
-         filesize = ftell(fp);
-         fclose(fp);
-#else 
-        struct stat filebuf;
-        stat(filename, &filebuf);
-        filesize = filebuf.st_size;
-#endif
-    }
-    else {
-       
-        exit(EXIT_FAILURE);
-    }
-
-    return  filesize;
-}
 
 /************************ (C) COPYRIGHT 2021 SHANDONG KEBAI.LTD *******************END OF FILE******/
