@@ -134,6 +134,25 @@ int NetCtxJsonSendUplink(netCtx_t *ctx, json_item_t *array, const char *cmd, uin
     return rc;
 }
 
+int platform_publish_packets(netCtx_t *ctx, const char *const *packets, size_t count,
+                             bool history, uint32_t *mid)
+{
+    json_item_t *array = json_item_create(JSON_ARRAY, "rxpk");
+    if (!array) {
+        return -1;
+    }
+    for (size_t index = 0; index < count; ++index) {
+        json_item_t *packet = json_item_parse_from_text(packets[index]);
+        if (!packet || packet->type != JSON_OBJECT) {
+            json_item_destroy(packet);
+            json_item_destroy(array);
+            return -1;
+        }
+        json_item_add_subitem(array, packet);
+    }
+    return NetCtxJsonSendUplink(ctx, array, history ? T_HISTORY_UPLINK : T_UPLINK, mid);
+}
+
 static void response(netCtx_t *ctx, const char *id)
 {
     if (!id || !*id || strlen(id) > 10 || id[strspn(id, "0123456789")]) {
@@ -250,7 +269,7 @@ static void dispatch(netCtx_t *ctx, const char *topic, JSON_Object *obj)
         if ((!opt && strcmp(topic, m->topic_ns_msg_downlink)) || !json_value_get_object(tx)) {
             return;
         }
-        char packet[CS_DOWNLINK_CAPACITY];
+        char packet[DOWNLINK_FRAME_CAPACITY];
         if (json_serialize_to_buffer(tx, packet, sizeof(packet)) != JSONSuccess) {
             LOGERR("Cannot serialize downlink");
             return;

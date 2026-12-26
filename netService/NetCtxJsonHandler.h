@@ -39,6 +39,7 @@
 
 int  NetCtxJHSendJson(netCtx_t* ctx, json_item_t* item, uint8_t type, uint8_t retained, uint8_t qos, bool freeJson);
 void NetCtxJHhandeJsonText(netCtx_t* ctx, const char* cmd, int payloadlen, void* payload);
+int platform_publish_packets(netCtx_t *ctx, const char *const *packets, size_t count, bool history, uint32_t *mid);
 int NetCtxJsonSendUplink(netCtx_t *ctx, json_item_t *msg, const char *cmd, uint32_t *mid);
 void NetCtxJsonHandlerPoll(netCtx_t* ctx);
 void NetCtxJsonHandle_Init(netCtx_t* ctx);

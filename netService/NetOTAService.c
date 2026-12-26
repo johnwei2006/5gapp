@@ -176,7 +176,7 @@ bool NetOTAReceive(uint8_t *payload, uint16_t length)
         return false;
     }
     /* Capture at receive time, not later when the main loop runs. */
-    reply->handoff = CSLoraLastReceipt();
+    reply->handoff = downlink_queue_last_receipt();
     reply->length = (uint8_t)length;
     memcpy(reply->payload, payload, length);
     CUTaskDelayDo(process_reply, 0, reply);
@@ -193,7 +193,7 @@ static void poll_node(void *unused)
     }
     uint8_t payload[256] = {0};
     uint8_t size = LORA_UpdateCreatPushPkt(payload);
-    char data[345], packet[CS_DOWNLINK_CAPACITY];
+    char data[345], packet[DOWNLINK_FRAME_CAPACITY];
     if (++attempts > LORA_UPDATE_SEND_REPEAT || !size ||
         bin_to_b64(payload, size, data, sizeof(data)) < 0) {
         finish_node(OTA_STATUS_UPGRAD_FAILURE);
@@ -205,7 +205,7 @@ static void poll_node(void *unused)
         "\"codr\":\"4/8\",\"datr\":\"SF10BW125\",\"prea\":%d,\"size\":%u,\"data\":\"%s\"}",
         GetInfoCtrChannelFreq() / 1e6, preamble, size, data);
     if (n < 0 || (size_t)n >= sizeof(packet) ||
-        !CSLoraEnqueueTracked(packet, node->nowPkt ? NULL : &crc_receipt)) {
+        !downlink_service_enqueue_tracked(packet, node->nowPkt ? NULL : &crc_receipt)) {
         LOGERR("Cannot enqueue OTA packet");
     }
     next_send = CUTickMS() + LORA_UPDATE_SEND_SECOND;

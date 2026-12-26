@@ -9,7 +9,9 @@ INCLUDES := -I. -Imqtt -Ilora_pkt_fwd/inc -Ilibtools/inc -Ilibloragw/inc -Ilibht
 COMMON := -std=gnu99 -pthread $(INCLUDES)
 TARGET := output/lora-gateway
 GHTTP ?= libhttp/libghttp.a
-APP := main.c Config.c CoreService.c Uplink.c CSLora.c Hisiniops.c MonitoSoftService.c
+RADIO_SOURCES := src/service/uplink_service.c src/service/downlink_service.c \
+                 src/transport/downlink_queue.c src/protocol/lora_packet_codec.c
+APP := main.c Config.c CoreService.c $(RADIO_SOURCES) src/transport/lora_forwarder_adapter.c Hisiniops.c MonitoSoftService.c
 HISTORY ?= 0
 ifeq ($(HISTORY),1)
 APP += src/storage/history_database.c src/service/history_service.c sqlite/sqlite3.c
@@ -47,7 +49,7 @@ clean:
 	rm -rf output/obj output/tests output/lora-gateway output/bridge output/state
 
 HOSTFLAGS := -std=gnu99 -g -O1 -pthread $(INCLUDES) -Wall -Werror=implicit-function-declaration
-QUEUE_TEST := tests/queues.c CSLora.c Uplink.c Util/CUTask.c Util/CommonUtil.c \
+QUEUE_TEST := tests/queues.c $(RADIO_SOURCES) Util/CUTask.c Util/CommonUtil.c \
               Util/json.c Util/MD5.c lora/lora_firmware.c Util/crclib/crc16.c \
               lora_pkt_fwd/base64.c lora_pkt_fwd/parson.c netService/OtaFile.c
 .PHONY: test sanitize

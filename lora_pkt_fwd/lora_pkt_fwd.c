@@ -54,7 +54,8 @@
 #include "loragw_aux.h"
 #include "loragw_reg.h"
 #include "loragw_gps.h"
-#include "CSLora.h"
+#include "src/transport/downlink_queue.h"
+#include "src/transport/lora_forwarder_adapter.h"
 #include "Common.h"
 #include "../Config.h"
 #include "../Util/CUList.h"
@@ -62,7 +63,7 @@
 #include "MonitoSoftService.h"
 #include "../Util/SoftdWdg.h"
 #include "../lora/lora_update.h"
-#include "../netService/NetOTAService.h"
+
 /* -------------------------------------------------------------------------- */
 /* --- PRIVATE MACROS ------------------------------------------------------- */
 
@@ -1722,7 +1723,7 @@ void thread_up(void) {
             }
             printf("\r\n");
    	
-            if (NetOTAReceive(p->payload, p->size)) {
+            if (lora_forwarder_receive_reply(p->payload, p->size)) {
                 continue;
             }
             // printf("================================================================================\r\n");
@@ -2133,7 +2134,7 @@ void thread_up(void) {
         /* MODIFY for MQTT */
         pthread_mutex_lock(&mx_meas_up);
 
-        CSLoraLPFSend((const char *)buff_up + 12);
+        lora_forwarder_receive_uplink((const char *)buff_up + 12);
 
         clock_gettime(CLOCK_MONOTONIC, &send_time);
         meas_up_dgram_sent += 1;
@@ -2198,7 +2199,7 @@ void thread_down(void) {
     struct timespec recv_time; /* time of return from recv socket call */
 
     /* data buffers */
-    uint8_t buff_down[CS_DOWNLINK_CAPACITY]; /* buffer to receive downstream packets */
+    uint8_t buff_down[DOWNLINK_FRAME_CAPACITY]; /* buffer to receive downstream packets */
     uint8_t buff_req[12]; /* buffer to compose pull requests */
     int msg_len;
 
@@ -2367,7 +2368,7 @@ void thread_down(void) {
 
         MSFeedSoftWtdInform(s_ThreadDownWatchdog);
 
-        msg_len = CSLoraLPFRecv(buff_down, sizeof(buff_down));
+        msg_len = downlink_queue_pop(buff_down, sizeof(buff_down));
 
         if (msg_len == -1) {
               
@@ -2943,7 +2944,7 @@ void thread_valid(void) {
     MSG("\nINFO: End of validation thread\n");
 }
 
-void CSLoraLPFGetRXTXCount(int* rxnb, int* rxok, int* txok, int* rxbad, int* rxnocrc)
+void lora_forwarder_get_counters(int* rxnb, int* rxok, int* txok, int* rxbad, int* rxnocrc)
 {
     pthread_mutex_lock(&mx_meas_up);
     *rxnb = meas_nb_rx_rcv;

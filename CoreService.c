@@ -15,9 +15,11 @@
 #include "Common.h"
 #include "Config.h"
 #include "CoreService.h"
-#include "CSLora.h"
+#include "src/transport/downlink_queue.h"
+#include "src/transport/lora_forwarder_adapter.h"
+#include "src/service/downlink_service.h"
 #include "MonitoSoftService.h"
-#include "Uplink.h"
+#include "src/service/uplink_service.h"
 #include "netService/NetCtxPublic.h"
 
 #define LOG_STATUS_MS 20000
@@ -39,34 +41,21 @@ void CSRadioActivity(void)
 static void receive_radio(void *arg)
 {
     CSRadioActivity();
-    UplinkInsert(arg, NetCtxServiceIsOnline(network));
+    uplink_service_receive(arg, NetCtxServiceIsOnline(network));
     free(arg);
-}
-
-void CSLoraLPFSend(const char *text)
-{
-    if (!text || !*text) {
-        return;
-    }
-    char *copy = CUStringDup(text);
-    if (!copy) {
-        LOGERR("Cannot copy radio packet");
-        return;
-    }
-    CUTaskDelayDo(receive_radio, 0, copy);
 }
 
 static void acknowledge(void *arg)
 {
-    if (UplinkAcknowledge(*(uint32_t *)arg)) {
+    if (uplink_service_acknowledge(*(uint32_t *)arg)) {
         ++confirmed;
     }
     free(arg);
 }
 
-static int publish(json_item_t *array, bool history, uint32_t *mid)
+static int publish(const char *const *packets, size_t count, bool history, uint32_t *mid)
 {
-    return NetCtxJsonSendUplink(network, array, history ? T_HISTORY_UPLINK : T_UPLINK, mid);
+    return platform_publish_packets(network, packets, count, history, mid);
 }
 
 static void log_status(uint64_t now)
@@ -77,11 +66,11 @@ static void log_status(uint64_t now)
     }
     last = now;
     int rx, ok, tx, bad, no_crc;
-    CSLoraLPFGetRXTXCount(&rx, &ok, &tx, &bad, &no_crc);
+    lora_forwarder_get_counters(&rx, &ok, &tx, &bad, &no_crc);
     LOG("online=%d rx=%d ok=%d bad=%d no_crc=%d tx=%d down=%u "
         "sent=%u confirmed=%u pending=%u radio_idle=%llus",
-        NetCtxServiceIsOnline(network), rx, ok, bad, no_crc, tx, CSLoraDownCount(),
-        sent, confirmed, UplinkPending(), (unsigned long long)((now - last_radio) / 1000));
+        NetCtxServiceIsOnline(network), rx, ok, bad, no_crc, tx, downlink_queue_delivered(),
+        sent, confirmed, uplink_service_pending(), (unsigned long long)((now - last_radio) / 1000));
 }
 
 static void taskHandle(void *unused)
@@ -93,7 +82,7 @@ static void taskHandle(void *unused)
     last = now;
     NetCtxServiceHandlePoll(network);
     NetCtxServiceBackPoll(network);
-    if (NetCtxServiceIsOnline(network) && UplinkPoll(now, publish)) {
+    if (NetCtxServiceIsOnline(network) && uplink_service_poll(now, publish)) {
         ++sent;
     }
     if (now - last_radio > RADIO_TIMEOUT_MS) {
@@ -126,7 +115,7 @@ static bool eventHandler(netCtx_t *ctx, uint8_t event, void *arg)
     }
     case EVENT_RECV_DOWNLINK_RESP:
     case EVENT_RECV_OPTCTRL_REQ:
-        if (!CSLoraLPFAddTxpk(arg)) {
+        if (!downlink_service_enqueue(arg)) {
             LOGERR("Invalid downlink or queue full");
             return false;
         }
@@ -156,6 +145,7 @@ void CSStart(void)
                              MIN_INTERVAL_SEC : cfg->heartbeatInterval,
     };
 
+    lora_forwarder_register(receive_radio, NetOTAReceive);
     network = NetCtxServiceCreate();
     if (!network || NetCtxSetPlatformCfg(network, &platform) != MQTTASYNC_SUCCESS) {
         LOGERR("Cannot initialize MQTT client");

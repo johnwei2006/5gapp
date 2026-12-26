@@ -3,8 +3,9 @@
 #include "Common.h"
 #include "Config.h"
 #include "CoreService.h"
-#include "CSLora.h"
-#include "Uplink.h"
+#include "src/transport/downlink_queue.h"
+#include "src/transport/lora_forwarder_adapter.h"
+#include "src/service/uplink_service.h"
 #include "netService/NetCtxPublic.h"
 #include <assert.h>
 
@@ -51,11 +52,11 @@ int main(void)
     while (CUTickMS() - start < 15000) {
         CUTaskHandle();
         if (!injected && __atomic_load_n(&connected, __ATOMIC_ACQUIRE)) {
-            CSLoraLPFSend("{\"rxpk\":[{\"tmst\":1234,\"data\":\"QA==\"}]}");
+            lora_forwarder_receive_uplink("{\"rxpk\":[{\"tmst\":1234,\"data\":\"QA==\"}]}");
             injected = true;
         }
-        unsigned char frame[CS_DOWNLINK_CAPACITY];
-        if (CSLoraLPFRecv(frame, sizeof(frame)) > 0) {
+        unsigned char frame[DOWNLINK_FRAME_CAPACITY];
+        if (downlink_queue_pop(frame, sizeof(frame)) > 0) {
             assert(!memcmp(frame, "\x02\x00\x00\x03", 4));
             JSON_Value *root = json_parse_string((char *)frame + 4);
             JSON_Object *tx = json_object_get_object(json_value_get_object(root), "txpk");
@@ -69,13 +70,13 @@ int main(void)
             json_value_free(root);
             down = true;
         }
-        if (down && published == 1 && UplinkPending() == 0 &&
+        if (down && published == 1 && uplink_service_pending() == 0 &&
             __atomic_load_n(&replied, __ATOMIC_ACQUIRE) == 1) {
             puts("PASS ARM MQTT: radio -> broker -> ACK, broker -> PULL_RESP");
             return 0;
         }
         CUSleepMS(2);
     }
-    fprintf(stderr, "Timeout: published=%d pending=%u down=%d\n", published, UplinkPending(), down);
+    fprintf(stderr, "Timeout: published=%d pending=%u down=%d\n", published, uplink_service_pending(), down);
     return 1;
 }

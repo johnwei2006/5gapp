@@ -2,7 +2,7 @@
 #include "Common.h"
 #include "src/service/history_service.h"
 #include "src/interface/history_repository.h"
-#include "Uplink.h"
+#include "src/service/uplink_service.h"
 #include "netService/NetCtxPublic.h"
 #include "netService/NetHttpMethod.h"
 #include "sqlite/sqlite3.h"
@@ -83,8 +83,8 @@ static void respond(unsigned next)
 
 static void read_frame(void)
 {
-    unsigned char data[CS_DOWNLINK_CAPACITY];
-    assert(CSLoraLPFRecv(data, sizeof(data)) > 4);
+    unsigned char data[DOWNLINK_FRAME_CAPACITY];
+    assert(downlink_queue_pop(data, sizeof(data)) > 4);
     JSON_Value *root = json_parse_string((char *)data + 4);
     JSON_Object *tx = json_object_get_object(json_value_get_object(root), "txpk");
     assert(json_object_get_number(tx, "prea") == 8);
@@ -129,10 +129,9 @@ static void ota(void)
     puts("\nPASS ARM OTA: counted MQTT bytes, missing file, script failure, CRC ACK, retry cap");
 }
 
-static int publish(json_item_t *rx, bool history, uint32_t *mid)
+static int publish(const char *const *packets, size_t count, bool history, uint32_t *mid)
 {
-    assert(history && !mid && json_item_get_subitem_count(rx) == 1);
-    json_item_destroy(rx);
+    assert(history && !mid && count == 1 && strstr(packets[0], "O'Brien"));
     ++replays;
     return reject ? -1 : 0;
 }
@@ -151,15 +150,15 @@ static void history(void)
 {
     assert(history_service_start());
     assert(sqlite3_open("lora.db", &reader) == SQLITE_OK);
-    UplinkInsert("{\"rxpk\":[{\"data\":\"QAAAAAAAAAAAAAA=\",\"name\":\"O'Brien\"}]}", false);
+    uplink_service_receive("{\"rxpk\":[{\"data\":\"QAAAAAAAAAAAAAA=\",\"name\":\"O'Brien\"}]}", false);
     assert(rows("SELECT count(*) FROM unup_packets") == 1);
     advance(10000);
     reject = true;
-    UplinkPoll(now, publish);
+    uplink_service_poll(now, publish);
     assert(replays == 1 && rows("SELECT count(*) FROM unup_packets") == 1);
     advance(10000);
     reject = false;
-    UplinkPoll(now, publish);
+    uplink_service_poll(now, publish);
     assert(replays == 2 && rows("SELECT count(*) FROM unup_packets") == 0);
     assert(rows("SELECT count(*) FROM up_packets WHERE msg LIKE '%O''Brien%'") == 1);
     assert(history_database_insert_pending("a", "{}"));

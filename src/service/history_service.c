@@ -1,6 +1,6 @@
 #include "src/service/history_service.h"
 #include "src/interface/history_repository.h"
-#include "CSLora.h"
+#include "src/protocol/lora_packet_codec.h"
 #include "Util/CommonUtil.h"
 #include "Util/CUTask.h"
 #include <stdio.h>
@@ -15,7 +15,7 @@ static uint64_t retry_at;
 
 bool history_service_archive(const char *identifier, const char *message)
 {
-    return CSLoraMessageType(message) != WAVE_MESSAGE_UNCONFIRM ||
+    return lora_packet_message_type(message) != WAVE_MESSAGE_UNCONFIRM ||
            history_database_insert_pending(identifier, message);
 }
 
@@ -46,32 +46,25 @@ bool history_service_start(void)
     return true;
 }
 
-void history_service_poll(uint64_t now_ms, PublishPackets publish)
+void history_service_poll(uint64_t now_ms, publish_packets_t publish)
 {
     if (position == count || now_ms < retry_at) {
         return;
     }
-    json_item_t *array = json_item_create(JSON_ARRAY, "rxpk");
-    if (!array) {
-        return;
-    }
+    const char *packets[HISTORY_BATCH_SIZE];
     int end = position;
     int selected[HISTORY_BATCH_SIZE];
     int size = 0;
     while (end < count && size < HISTORY_BATCH_SIZE) {
-        json_item_t *packet = json_item_parse_from_text(records[end].message);
-        if (packet && packet->type == JSON_OBJECT) {
-            json_item_add_subitem(array, packet);
+        if (lora_packet_is_valid(records[end].message)) {
+            packets[size] = records[end].message;
             selected[size++] = end;
         } else {
-            json_item_destroy(packet);
             fprintf(stderr, "Invalid history record retained\n");
         }
         ++end;
     }
-    if (!size) {
-        json_item_destroy(array);
-    } else if (publish(array, true, NULL) != 0) {
+    if (size && publish(packets, (size_t)size, true, NULL) != 0) {
         retry_at = now_ms + HISTORY_INTERVAL_MS;
         return;
     }
