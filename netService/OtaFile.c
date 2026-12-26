@@ -1,7 +1,10 @@
 #include "OtaFile.h"
 #include "../Util/MD5.h"
 #include "NetCtxUserOption.h"
-#include "NetOTAService.h"
+#include "src/interface/firmware_request.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 const char *OtaPath(unsigned type)

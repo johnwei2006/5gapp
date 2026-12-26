@@ -9,8 +9,7 @@
  */
 #include "Common.h"
 #include "Config.h"
-#include "src/service/history_service.h"
-#include "CoreService.h"
+#include "src/application/gateway_application.h"
 #include "MonitoSoftService.h"
 
 #ifndef __WIN__
@@ -34,7 +33,7 @@ static void *packet_forwarder(void *unused)
     exit(status);
 }
 
-static void startLPF(void)
+static void start_packet_forwarder(void)
 {
     pthread_t pid;
  
@@ -65,15 +64,12 @@ int main(int argc, char **argv)
         __DATE__" "__TIME__, ConfigGetInfo()->version);
 
     CUTaskInit();
-#if EN_HISTORY_SQLDB > 0
-    if (!history_service_start()) {
+    MSServiceInit();
+    if (!gateway_application_start()) {
+        fprintf(stderr, "Cannot start gateway services\n");
         return EXIT_FAILURE;
     }
-#endif
-    MSServiceInit();
-    CSStart();
-
-    startLPF();
+    start_packet_forwarder();
 
     CUSleepMS(1000);
 

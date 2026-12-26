@@ -3,12 +3,20 @@
 #include "src/service/history_service.h"
 #include "src/interface/history_repository.h"
 #include "src/service/uplink_service.h"
-#include "netService/NetCtxPublic.h"
+#include "mqtt/MQTTAsync.h"
+#include "src/application/platform_session.h"
+#include "src/transport/downlink_queue.h"
+#include "src/service/firmware_upgrade_service.h"
+#include "src/protocol/platform_message_codec.h"
+#include "netService/NetCtxUserOption.h"
+#include "Util/crclib/crc8.h"
+#include "lora/lora_update.h"
 #include "netService/NetHttpMethod.h"
 #include "sqlite/sqlite3.h"
 #include <assert.h>
 
 static uint64_t now;
+static unsigned downloads;
 static unsigned failures, successes, replays;
 static bool reject;
 static sqlite3 *reader;
@@ -40,8 +48,9 @@ int __wrap_MQTTAsync_sendMessage(MQTTAsync client, const char *topic,
     assert(root);
     const char *status = json_object_get_string(json_value_get_object(root), "status");
     if (status) {
+        downloads += !strcmp(status, DOWNLOAD_PACKET_SUCCESS);
         failures += !strcmp(status, DOWNLOAD_OTAA_UPDATE_FAILURE);
-        successes += !strcmp(status, DOWNLOAD_OTAA_UPDATE_SUCESS);
+        successes += !strcmp(status, DOWNLOAD_OTAA_UPDATE_SUCCESS);
     }
     json_value_free(root);
     return MQTTASYNC_SUCCESS;
@@ -53,14 +62,7 @@ static void advance(unsigned ms)
     CUTaskHandle();
 }
 
-static bool handler(netCtx_t *ctx, uint8_t event, void *arg)
-{
-    assert(event == EVENT_RECV_GW_OTA_NOTIFY || event == EVENT_RECV_NODE_OTA_NOTIFY);
-    NetStartOTADownload(ctx, arg);
-    return true;
-}
-
-static void notify(netCtx_t *ctx, bool gateway)
+static void notify(bool gateway)
 {
     char text[512];
     int n = snprintf(text, sizeof(text),
@@ -68,16 +70,23 @@ static void notify(netCtx_t *ctx, bool gateway)
         "\"version\":\"202512261400\",\"url\":\"http://localhost/image\","
         "\"md5\":\"900150983cd24fb0d6963f7d28e17f72\"}", gateway ? 0 : 8);
     assert(n > 0 && (size_t)n < sizeof(text));
-    text[n] = '!'; /* no NUL within the counted payload */
-    NetCtxJHhandeJsonText(ctx, gateway ? "gw" : "node", n, text);
-    assert(NetOTABusy());
+    unsigned before = downloads;
+    platform_session_receive(gateway ? PLATFORM_GATEWAY_UPGRADE : PLATFORM_NODE_UPGRADE, text);
+    memset(text, 0, sizeof(text));
+    assert(firmware_upgrade_busy());
+    for (int tick = 0; tick < 5000 && before == downloads; ++tick) {
+        CUSleepMS(1);
+        CUTaskHandle();
+    }
+    assert(downloads == before + 1);
+    assert(firmware_upgrade_busy());
 }
 
 static void respond(unsigned next)
 {
     uint8_t packet[30] = {0x50, 27, 1, 2, 3, 4, [18]=0x8f, [19]=9, [28]=next};
     packet[29] = crc8_cyc_cal(0, packet, 29);
-    assert(NetOTAReceive(packet, sizeof(packet)));
+    assert(firmware_upgrade_receive_reply(packet, sizeof(packet)));
     advance(10);
 }
 
@@ -94,39 +103,35 @@ static void read_frame(void)
 
 static void ota(void)
 {
-    netCtx_t *ctx = NetCtxServiceCreate();
-    assert(ctx);
-    strcpy(ctx->pri->MqttItem_t.topic_ns_node_ota_nofify, "node");
-    strcpy(ctx->pri->MqttItem_t.topic_ns_ota_notify, "gw");
-    NetCtxSetEventHandler(ctx, handler);
-    NetOTAServiceInit(ctx);
-    notify(ctx, true);
+    assert(platform_topics_initialize("project", "gateway"));
+    assert(firmware_upgrade_initialize(platform_session_report));
+    notify(true);
     advance(5000);
-    assert(!NetOTABusy() && failures == 1 && !successes);
-    notify(ctx, false);
+    assert(!firmware_upgrade_busy() && failures == 1 && !successes);
+    notify(false);
     assert(!remove(file));
     advance(5000);
-    assert(!NetOTABusy() && failures == 2 && !successes);
-    notify(ctx, false);
+    assert(!firmware_upgrade_busy() && failures == 2 && !successes);
+    notify(false);
     advance(5000);
     read_frame();
     respond(0);
     /* A duplicate request before the forwarder even consumes the CRC
      * cannot be an acknowledgement of that frame. */
     respond(0);
-    assert(NetOTABusy() && !successes);
+    assert(firmware_upgrade_busy() && !successes);
     read_frame();
-    assert(NetOTABusy() && !successes);
+    assert(firmware_upgrade_busy() && !successes);
     respond(0);
-    assert(!NetOTABusy() && successes == 1);
-    notify(ctx, false);
+    assert(!firmware_upgrade_busy() && successes == 1);
+    notify(false);
     advance(5000);
     for (int i = 0; i < LORA_UPDATE_SEND_REPEAT; ++i) {
         read_frame();
         respond(1);
     }
-    assert(!NetOTABusy() && successes == 1 && failures == 3);
-    puts("\nPASS ARM OTA: counted MQTT bytes, missing file, script failure, CRC ACK, retry cap");
+    assert(!firmware_upgrade_busy() && successes == 1 && failures == 3);
+    puts("\nPASS ARM OTA: asynchronous download, missing file, script failure, CRC ACK, retry cap");
 }
 
 static int publish(const char *const *packets, size_t count, bool history, uint32_t *mid)

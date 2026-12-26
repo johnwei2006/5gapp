@@ -12,7 +12,7 @@
 #include "../Util/crclib/crc8.h"
 #include "lora_update.h"
 #include "lora_firmware.h"
-#include "../netService/NetOTAService.h"
+
 
 enum f_cmd{
     
@@ -349,5 +349,3 @@ int LORA_UpdateResp(uint8_t *buffer,uint8_t length)
 
   return state;
 }
-
-

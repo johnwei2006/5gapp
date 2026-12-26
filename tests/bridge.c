@@ -1,16 +1,16 @@
-/* Exercise CSStart and both packet-forwarder boundaries against loopback MQTT.
+/* Exercise gateway startup and both packet-forwarder boundaries against loopback MQTT.
  * No radio, network time synchronization, watchdog device or system commands. */
 #include "Common.h"
 #include "Config.h"
-#include "CoreService.h"
+#include "src/application/gateway_application.h"
 #include "src/transport/downlink_queue.h"
 #include "src/transport/lora_forwarder_adapter.h"
 #include "src/service/uplink_service.h"
-#include "netService/NetCtxPublic.h"
+#include "mqtt/MQTTAsync.h"
 #include <assert.h>
 
 void __wrap_ntp_service(void *arg) { (void)arg; }
-void __wrap_NetNtpServiceInitialize(void *arg) { (void)arg; }
+bool __wrap_NetNtpServiceInitialize(void *arg) { (void)arg; return true; }
 void *__wrap_MSServiceRegister(const char *name, uint8_t count)
 {
     (void)count;
@@ -46,7 +46,7 @@ int main(void)
     assert(ConfigLoad("tests/gateway.json", "VERSION") == 0);
     assert(!strcmp(ConfigGetInfo()->serverAddress, "tcp://127.0.0.1:1883"));
     CUTaskInit();
-    CSStart();
+    assert(gateway_application_start());
     bool injected = false, down = false;
     uint64_t start = CUTickMS();
     while (CUTickMS() - start < 15000) {

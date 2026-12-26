@@ -86,3 +86,17 @@ void lora_packet_decode_uplink(const char *text, bool online, uplink_receiver_t 
     }
     json_item_destroy(root);
 }
+
+bool lora_packet_encode_upgrade(char *packet, size_t capacity, const uint8_t *payload,
+                                uint8_t size, unsigned frequency_hz, int preamble)
+{
+    char data[345];
+    if (bin_to_b64(payload, size, data, sizeof(data)) < 0) {
+        return false;
+    }
+    int n = snprintf(packet, capacity,
+        "{\"powe\":27,\"imme\":true,\"chan\":0,\"rfch\":0,\"freq\":%.6f,"
+        "\"codr\":\"4/8\",\"datr\":\"SF10BW125\",\"prea\":%d,\"size\":%u,\"data\":\"%s\"}",
+        frequency_hz / 1e6, preamble, size, data);
+    return n >= 0 && (size_t)n < capacity;
+}

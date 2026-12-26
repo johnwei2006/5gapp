@@ -11,7 +11,9 @@ TARGET := output/lora-gateway
 GHTTP ?= libhttp/libghttp.a
 RADIO_SOURCES := src/service/uplink_service.c src/service/downlink_service.c \
                  src/transport/downlink_queue.c src/protocol/lora_packet_codec.c
-APP := main.c Config.c CoreService.c $(RADIO_SOURCES) src/transport/lora_forwarder_adapter.c Hisiniops.c MonitoSoftService.c
+APP := main.c Config.c $(wildcard src/application/*.c src/transport/*.c src/protocol/*.c \
+       src/infrastructure/*.c) $(filter-out src/service/history_service.c,$(wildcard src/service/*.c)) \
+       Hisiniops.c MonitoSoftService.c
 HISTORY ?= 0
 ifeq ($(HISTORY),1)
 APP += src/storage/history_database.c src/service/history_service.c sqlite/sqlite3.c

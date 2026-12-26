@@ -8,7 +8,7 @@
  * 2021-5-14     XuZhenXing     Update Initial NTP server
  */
 
-#include "NetCtxPri.h"
+#include "Common.h"
 #include "NetNtpService.h"
 #if __WIN__
 #include <winsock2.h>
@@ -72,7 +72,7 @@ struct ntp_packet
 
 static char     s_protocol[32];
 static int      s_sockfd = -1;
-static netCtx_t *s_ntpctx = NULL;
+
 static struct addrinfo *s_addrinfo = NULL;
 
 /*create ntp*/
@@ -311,16 +311,9 @@ void ntp_service(void *ctx) {
 
 }
 
-void NetNtpServiceInitialize(void *ctx) {
+bool NetNtpServiceInitialize(void *ctx) {
 	
     int ret = -1;
-    s_ntpctx = (netCtx_t*)ctx;
-   
-    if (!s_ntpctx) {
-        perror("s_ntpCtx");
-        goto out_err;
-    }
-
 #ifdef __WIN__
     WSADATA ws;
     ret = WSAStartup(MAKEWORD(2, 2), &ws);
@@ -337,9 +330,9 @@ void NetNtpServiceInitialize(void *ctx) {
     /* Run NTP server in time */
     ntp_service(ctx);
 
-    return;
+    return true;
 
 out_err:
-    exit(EXIT_FAILURE);
+    return false;
 }
  /************************ (C) COPYRIGHT 2021 SHANDONG KEBAI.LTD *******************END OF FILE******/

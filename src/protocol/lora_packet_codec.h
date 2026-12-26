@@ -12,3 +12,6 @@ size_t lora_packet_encode_downlink(const char *packet, unsigned char *frame,
 typedef bool (*uplink_receiver_t)(char *packet, bool online);
 void lora_packet_decode_uplink(const char *text, bool online, uplink_receiver_t receive);
 bool lora_packet_is_valid(const char *packet);
+
+bool lora_packet_encode_upgrade(char *packet, size_t capacity, const uint8_t *payload,
+                                uint8_t size, unsigned frequency_hz, int preamble);
