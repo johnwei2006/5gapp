@@ -1,6 +1,7 @@
 /* ARM-only harness. Run from an empty working directory. */
 #include "Common.h"
-#include "DBService.h"
+#include "src/service/history_service.h"
+#include "src/interface/history_repository.h"
 #include "Uplink.h"
 #include "netService/NetCtxPublic.h"
 #include "netService/NetHttpMethod.h"
@@ -148,7 +149,7 @@ static int rows(const char *sql)
 
 static void history(void)
 {
-    DBServiceInit();
+    assert(history_service_start());
     assert(sqlite3_open("lora.db", &reader) == SQLITE_OK);
     UplinkInsert("{\"rxpk\":[{\"data\":\"QAAAAAAAAAAAAAA=\",\"name\":\"O'Brien\"}]}", false);
     assert(rows("SELECT count(*) FROM unup_packets") == 1);
@@ -161,10 +162,10 @@ static void history(void)
     UplinkPoll(now, publish);
     assert(replays == 2 && rows("SELECT count(*) FROM unup_packets") == 0);
     assert(rows("SELECT count(*) FROM up_packets WHERE msg LIKE '%O''Brien%'") == 1);
-    assert(DBServiceInsertUpRecord("a", "{}"));
+    assert(history_database_insert_pending("a", "{}"));
     assert(sqlite3_exec(reader, "CREATE TRIGGER reject BEFORE INSERT ON up_packets "
                        "BEGIN SELECT RAISE(ABORT,'test rollback'); END", NULL, NULL, NULL) == SQLITE_OK);
-    assert(!DBServiceUpdateUpRecord("a", "{}"));
+    assert(!history_database_mark_uploaded("a", "{}"));
     assert(rows("SELECT count(*) FROM unup_packets WHERE uid='a'") == 1);
     sqlite3_close(reader);
     puts("PASS ARM SQLite: offline insert, retry, deduplication, transaction rollback");

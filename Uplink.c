@@ -1,7 +1,8 @@
 #include "Uplink.h"
 #include "CSLora.h"
-#include "CoreService.h"
-#include "DBService.h"
+#include "Common.h"
+#include "userOptions.h"
+#include "src/service/history_service.h"
 
 typedef struct Entry {
     CULIST_ENTRY(struct Entry);
@@ -31,8 +32,8 @@ static void discard(Queue *queue, Entry *item)
 static void archive(const Entry *item)
 {
 #if EN_HISTORY_SQLDB
-    if (CSLoraMessageType(item->text) == WAVE_MESSAGE_UNCONFIRM) {
-        DBServiceInsertUpRecord(item->uid, item->text);
+    if (!history_service_archive(item->uid, item->text)) {
+        fprintf(stderr, "Cannot archive uplink packet\n");
     }
 #else
     (void)item;
@@ -108,75 +109,10 @@ bool UplinkAcknowledge(uint32_t mid)
     return false;
 }
 
-#if EN_HISTORY_SQLDB
-static Queue backlog = {.head = {.next = &backlog.head, .prev = &backlog.head}};
-
-void CSInsertUnupPacket(const char *uid, const char *msg)
-{
-    Entry *item;
-    if (!uid || !msg || !*msg || strlen(uid) >= sizeof(item->uid) ||
-        backlog.count >= UPLINK_LIMIT) {
-        return;
-    }
-    CUListForeach(&backlog.head, item) {
-        if (!strcmp(uid, item->uid)) {
-            return;
-        }
-    }
-    item = malloc(sizeof(*item));
-    if (!item || !(item->text = CUStringDup(msg))) {
-        free(item);
-        fprintf(stderr, "Cannot queue history record\n");
-        return;
-    }
-    strcpy(item->uid, uid);
-    CUListAdd(&backlog.head, item);
-    ++backlog.count;
-}
-
-static void replay(uint64_t now, PublishPackets publish)
-{
-    static uint64_t retry_at;
-    if (!backlog.count || now < retry_at) {
-        return;
-    }
-    Entry *item, *batch[10];
-    unsigned n = 0;
-    json_item_t *array = json_item_create(JSON_ARRAY, "rxpk");
-    if (!array) {
-        return;
-    }
-    CUListForeach(&backlog.head, item) {
-        json_item_t *rx = json_item_parse_from_text(item->text);
-        if (!rx || rx->type != JSON_OBJECT) {
-            json_item_destroy(rx);
-            fprintf(stderr, "Invalid history record\n");
-            continue;
-        }
-        json_item_add_subitem(array, rx);
-        batch[n++] = item;
-        if (n == sizeof(batch) / sizeof(batch[0])) {
-            break;
-        }
-    }
-    if (!n) {
-        json_item_destroy(array);
-        retry_at = now + 10000;
-    } else if (publish(array, true, NULL) == 0) {
-        for (unsigned i = 0; i < n; ++i) {
-            DBServiceUpdateUpRecord(batch[i]->uid, batch[i]->text);
-            discard(&backlog, batch[i]);
-        }
-    } else {
-        retry_at = now + 10000;
-    }
-}
-#endif
-
 bool UplinkPoll(uint64_t now, PublishPackets publish)
 {
 #if EN_HISTORY_SQLDB
-    replay(now, publish);
+    history_service_poll(now, publish);
 #endif
     Entry *item;
     CUListForeach(&live.head, item) {

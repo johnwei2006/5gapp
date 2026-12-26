@@ -12,7 +12,7 @@ GHTTP ?= libhttp/libghttp.a
 APP := main.c Config.c CoreService.c Uplink.c CSLora.c Hisiniops.c MonitoSoftService.c
 HISTORY ?= 0
 ifeq ($(HISTORY),1)
-APP += DBService.c sqlite/sqlite3.c
+APP += src/storage/history_database.c src/service/history_service.c sqlite/sqlite3.c
 else ifneq ($(HISTORY),0)
 $(error HISTORY must be 0 or 1)
 endif

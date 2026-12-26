@@ -9,12 +9,13 @@
  * 2021-12-3     XuhaiChun      refactor sqlite code function
  * 2023-3-15     XuhaiChun      update file
  */
-#include "DBService.h"
+#include "src/interface/history_repository.h"
 #include "sqlite/sqlite3.h"
-#include "CoreService.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #define HISTORY_FILE "lora.db"
-#define REPLAY_PERIOD_MS 10000
 
 /* The scheduler is the only owner. Never recreate a database just because
  * a legacy sidecar is missing. Both tables retain the deployed schema. */
@@ -43,13 +44,13 @@ static bool record(const char *sql, const char *uid, const char *msg)
     return ok;
 }
 
-bool DBServiceInsertUpRecord(const char *uid, const char *msg)
+bool history_database_insert_pending(const char *uid, const char *msg)
 {
     return record("INSERT INTO unup_packets(uid,msg,up,ts) "
                   "VALUES(?1,?2,0,strftime('%s','now'))", uid, msg);
 }
 
-bool DBServiceUpdateUpRecord(const char *uid, const char *msg)
+bool history_database_mark_uploaded(const char *uid, const char *msg)
 {
     if (!execute("BEGIN IMMEDIATE")) {
         return false;
@@ -64,39 +65,62 @@ bool DBServiceUpdateUpRecord(const char *uid, const char *msg)
     return false;
 }
 
-static void replay(void *unused)
+bool history_database_trim_uploaded(unsigned limit)
 {
-    (void)unused;
-    execute("DELETE FROM up_packets WHERE rowid IN "
-            "(SELECT rowid FROM up_packets ORDER BY ts DESC,rowid DESC LIMIT -1 OFFSET 100)");
-
-    sqlite3_stmt *stmt = NULL;
-    int rc = sqlite3_prepare_v2(db, "SELECT uid,msg FROM unup_packets ORDER BY ts,rowid LIMIT 100",
-                                -1, &stmt, NULL);
-    if (rc == SQLITE_OK) {
-        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-            CSInsertUnupPacket((const char *)sqlite3_column_text(stmt, 0),
-                               (const char *)sqlite3_column_text(stmt, 1));
-        }
-    }
-    if (rc != SQLITE_DONE) {
-        fprintf(stderr, "History replay: %s\n", sqlite3_errmsg(db));
-    }
-    sqlite3_finalize(stmt);
+    char statement[192];
+    snprintf(statement, sizeof(statement),
+             "DELETE FROM up_packets WHERE rowid IN "
+             "(SELECT rowid FROM up_packets ORDER BY ts DESC,rowid DESC LIMIT -1 OFFSET %u)", limit);
+    return execute(statement);
 }
 
-void DBServiceInit(void)
+void history_database_release(history_record_t *records, int count)
+{
+    for (int index = 0; index < count; ++index) {
+        free(records[index].identifier);
+        free(records[index].message);
+    }
+}
+
+int history_database_load_pending(history_record_t *records, int capacity)
+{
+    sqlite3_stmt *statement = NULL;
+    int count = 0;
+    int result = sqlite3_prepare_v2(db,
+        "SELECT uid,msg FROM unup_packets WHERE uid IS NOT NULL AND msg IS NOT NULL "
+        "ORDER BY ts,rowid LIMIT ?1", -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int(statement, 1, capacity);
+    }
+    if (result == SQLITE_OK) {
+        while ((result = sqlite3_step(statement)) == SQLITE_ROW) {
+            const char *identifier = (const char *)sqlite3_column_text(statement, 0);
+            const char *message = (const char *)sqlite3_column_text(statement, 1);
+            history_record_t *record = &records[count++];
+            record->identifier = identifier ? strdup(identifier) : NULL;
+            record->message = message ? strdup(message) : NULL;
+            if (!record->identifier || !record->message) {
+                result = SQLITE_NOMEM;
+                break;
+            }
+        }
+    }
+    sqlite3_finalize(statement);
+    if (result != SQLITE_DONE) {
+        fprintf(stderr, "History query failed (%d): %s\n", result, sqlite3_errmsg(db));
+        history_database_release(records, count);
+        return -1;
+    }
+    return count;
+}
+
+bool history_database_open(void)
 {
     if (sqlite3_open(HISTORY_FILE, &db) != SQLITE_OK ||
         !execute("CREATE TABLE IF NOT EXISTS up_packets(uid varchar(128),msg varchar(4000),up int,ts int8);"
                  "CREATE TABLE IF NOT EXISTS unup_packets(uid varchar(128),msg varchar(4000),up int,ts int8)")) {
         fprintf(stderr, "Cannot initialize %s: %s\n", HISTORY_FILE, sqlite3_errmsg(db));
-        exit(EXIT_FAILURE);
+        return false;
     }
-    CUTask_t *task = CUTaskCreate(replay, REPLAY_PERIOD_MS, 1, NULL, CU_PRIORITYLOW);
-    if (!task) {
-        fprintf(stderr, "Cannot create history task\n");
-        exit(EXIT_FAILURE);
-    }
-    CUTaskSchdule(task);
+    return true;
 }

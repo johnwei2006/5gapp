@@ -9,7 +9,7 @@
  */
 #include "Common.h"
 #include "Config.h"
-#include "DBService.h"
+#include "src/service/history_service.h"
 #include "CoreService.h"
 #include "MonitoSoftService.h"
 
@@ -66,7 +66,9 @@ int main(int argc, char **argv)
 
     CUTaskInit();
 #if EN_HISTORY_SQLDB > 0
-    DBServiceInit();
+    if (!history_service_start()) {
+        return EXIT_FAILURE;
+    }
 #endif
     MSServiceInit();
     CSStart();
