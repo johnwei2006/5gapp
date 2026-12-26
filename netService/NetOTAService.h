@@ -3,28 +3,28 @@
 #include "../lora/node.h"
 #include "./NetDef.h"
 
-#define VERSION_LEN_MAX					  24 
+#define VERSION_LEN_MAX					  24
 
 #define DOWNLOAD_PKT_START                "1"
 #define DOWNLOAD_PKT_BUSY                 "2"
-#define DOWNLOAD_PKT_SUCESS               "3"  //œ¬‘ÿ≥…π¶
+#define DOWNLOAD_PKT_SUCESS               "3"  //‰∏ãËΩΩÊàêÂäü
 #define DOWNLOAD_PKT_FAILURE              "4"
-#define DOWNLOAD_OTAA_BUSY                "6" //…˝º∂÷–
+#define DOWNLOAD_OTAA_BUSY                "6" //ÂçáÁ∫ß‰∏≠
 #define DOWNLOAD_OTAA_UPDATE_SUCESS       "7"
 #define DOWNLOAD_OTAA_UPDATE_FAILURE      "8"
 
 #define IS_UPDATE_NODE_TYPE(type)  (type == OTA_TYPE_NODE_ACT || type == OTA_TYPE_NODE_IRRI || type == OTA_TYPE_NODE_DATA)
 
 typedef enum {
-	OTA_STATUS_IDLE = 0,            //ø’œ–
-	OTA_STATUS_DOWNLOADING_START,   //ø™ ºœ¬‘ÿ
-	OTA_STATUS_DOWNLOADING,         //œ¬‘ÿ÷–
-	OTA_STATUS_DOWNLOADING_SUCESS,  //œ¬‘ÿ≥…π¶
-	OTA_STATUS_DOWNLOADING_FAILURE, //œ¬‘ÿ ß∞‹
-	OTA_STATUS_UPGRADING_START ,    //ø™ º…˝º∂
-	OTA_STATUS_UPGRAD_BUSY ,     //…˝º∂÷–
-	OTA_STATUS_UPGRAD_SUCESS,   //…˝º∂≥…π¶
-	OTA_STATUS_UPGRAD_FAILURE,  //…˝º∂ ß∞‹
+	OTA_STATUS_IDLE = 0,            //Á©∫Èó≤
+	OTA_STATUS_DOWNLOADING_START,   //ÂºÄÂßã‰∏ãËΩΩ
+	OTA_STATUS_DOWNLOADING,         //‰∏ãËΩΩ‰∏≠
+	OTA_STATUS_DOWNLOADING_SUCESS,  //‰∏ãËΩΩÊàêÂäü
+	OTA_STATUS_DOWNLOADING_FAILURE, //‰∏ãËΩΩÂ§±Ë¥•
+	OTA_STATUS_UPGRADING_START ,    //ÂºÄÂßãÂçáÁ∫ß
+	OTA_STATUS_UPGRAD_BUSY ,     //ÂçáÁ∫ß‰∏≠
+	OTA_STATUS_UPGRAD_SUCESS,   //ÂçáÁ∫ßÊàêÂäü
+	OTA_STATUS_UPGRAD_FAILURE,  //ÂçáÁ∫ßÂ§±Ë¥•
 }OTA_STATUS;
 
 typedef enum {
@@ -41,33 +41,18 @@ typedef enum {
 }OTA_TYPE_E;
 
 typedef struct {
+    OTA_TYPE_E type;
+    char version[VERSION_LEN_MAX];
+    struct {
+        const char *mid;
+        const char *url;
+        const char *md5;
+    } firmware;
+} EventOTAUpgradeArg_t;
 
-	OTA_TYPE_E type;
-	char version[VERSION_LEN_MAX];
-
-	const char* sendtype;
-	struct {
-
-		int urlLenth;
-	    char* mid;
-		char* url;	
-	    uint8_t* md5;
-		
-		struct {
-			uint8_t node_tag[4];
-			uint16_t addr_cnt;
-			lora_node_t node_t;
-		}node;
-	}firmware;
-	
-}EventOTAUpgradeArg_t;
-
-
-void  NetLoRaUpdateProccess(int state);
-void* NetGetOTAContext(void);
-void  NetOTAUpdateStatus(void* ctx, uint8_t etype, OTA_STATUS status);
-void  NetStartOTADownload(void* ctx, EventOTAUpgradeArg_t* ota, void* arg);
-void  NetStopOTADownload(void* ctx);
-void  NetOTANodeTimerReload(void);
-void  NetOTAServiceInit(void* ctx);
-#endif//!@__OTASERVICE_H
+bool NetOTAReceive(uint8_t *payload, uint16_t length);
+void NetOTAUpdateStatus(void *ctx, uint8_t type, OTA_STATUS status);
+void NetStartOTADownload(netCtx_t *ctx, const EventOTAUpgradeArg_t *ota);
+bool NetOTABusy(void);
+void NetOTAServiceInit(void *ctx);
+#endif

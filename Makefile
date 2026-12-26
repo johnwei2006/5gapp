@@ -1,2 +1,82 @@
-exclude_dirs:= libloragw libhttp libtools branch output
-include ./Makefile.env
+# GNU Make. Keep host checks independent of the gateway toolchain.
+CROSS_COMPILE ?= arm-linux-
+ifeq ($(origin CC),default)
+CC := $(CROSS_COMPILE)gcc
+endif
+HOSTCC ?= cc
+CFLAGS ?= -O2 -g
+INCLUDES := -I. -Imqtt -Ilora_pkt_fwd/inc -Ilibtools/inc -Ilibloragw/inc -Ilibhttp/inc
+COMMON := -std=gnu99 -pthread $(INCLUDES)
+TARGET := output/lora-gateway
+GHTTP ?= libhttp/libghttp.a
+APP := main.c Config.c CoreService.c Uplink.c CSLora.c Hisiniops.c MonitoSoftService.c
+HISTORY ?= 0
+ifeq ($(HISTORY),1)
+APP += DBService.c sqlite/sqlite3.c
+else ifneq ($(HISTORY),0)
+$(error HISTORY must be 0 or 1)
+endif
+COMMON += -DEN_HISTORY_SQLDB=$(HISTORY)
+# Same SX1302 SPI variant as libloragw/Makefile, not the unrelated USB sources.
+HAL := spi i2c aux reg sx1250 sx125x sx1302 cal debug hal stts751 gps sx1302_timestamp sx1302_rx
+SOURCES := $(APP) $(wildcard Util/*.c Util/crclib/*.c lora/*.c lora_pkt_fwd/*.c \
+           mqtt/*.c netService/*.c) $(HAL:%=libloragw/src/loragw_%.c) libtools/src/tinymt32.c
+OBJECTS := $(patsubst %.c,output/obj/%.o,$(SOURCES))
+
+.PHONY: all clean
+.DELETE_ON_ERROR:
+all: $(TARGET)
+
+$(TARGET): $(OBJECTS) $(GHTTP) Makefile
+	$(CC) $(LDFLAGS) -o $@ $(OBJECTS) $(GHTTP) -pthread -lrt -lm -ldl $(LDLIBS)
+
+# Make does not otherwise notice compiler/feature switches between invocations.
+.PHONY: FORCE
+output/obj/flags: FORCE
+	@mkdir -p $(@D)
+	@printf '%s\n' '$(CC) $(COMMON) $(CPPFLAGS) $(CFLAGS) $(GHTTP) $(LDFLAGS) $(LDLIBS)' > $@.tmp
+	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
+
+output/obj/%.o: %.c Makefile output/obj/flags
+	@mkdir -p $(@D)
+	$(CC) $(COMMON) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+
+-include $(OBJECTS:.o=.d)
+
+clean:
+	rm -rf output/obj output/tests output/lora-gateway output/bridge output/state
+
+HOSTFLAGS := -std=gnu99 -g -O1 -pthread $(INCLUDES) -Wall -Werror=implicit-function-declaration
+QUEUE_TEST := tests/queues.c CSLora.c Uplink.c Util/CUTask.c Util/CommonUtil.c \
+              Util/json.c Util/MD5.c lora/lora_firmware.c Util/crclib/crc16.c \
+              lora_pkt_fwd/base64.c lora_pkt_fwd/parson.c netService/OtaFile.c
+.PHONY: test sanitize
+test:
+	@mkdir -p output/tests
+	$(HOSTCC) $(HOSTFLAGS) $(SAN) tests/config.c Config.c lora_pkt_fwd/parson.c -lm -o output/tests/config
+	$(HOSTCC) $(HOSTFLAGS) $(SAN) $(QUEUE_TEST) -lm -o output/tests/queues
+	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	cp tests/gateway.json "$$tmp/input.json"; cd "$$tmp"; \
+	"$(CURDIR)/output/tests/config" input.json; cmp input.json "$(CURDIR)/tests/gateway.json"; \
+	"$(CURDIR)/output/tests/queues"
+
+sanitize:
+	$(MAKE) test SAN="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+
+# Integration harness: same ARM objects as production except the hardware entry point.
+BRIDGE_OBJS := $(filter-out output/obj/main.o,$(OBJECTS)) output/obj/tests/bridge.o
+WRAPS := system ntp_service NetNtpServiceInitialize MSServiceRegister MSFeedSoftWtdInform MQTTAsync_sendMessage
+output/bridge: $(BRIDGE_OBJS) $(GHTTP) Makefile
+	$(CC) $(LDFLAGS) -o $@ $(BRIDGE_OBJS) $(GHTTP) -pthread -lrt -lm -ldl \
+		$(foreach f,$(WRAPS),-Wl,--wrap=$(f)) $(LDLIBS)
+
+-include output/obj/tests/bridge.d
+
+STATE_OBJS := $(filter-out output/obj/main.o,$(OBJECTS)) output/obj/tests/state.o
+STATE_WRAPS := CUTickMS system OtaPath http_get HttpRequest_Destory MQTTAsync_sendMessage
+ifeq ($(HISTORY),1)
+output/state: $(STATE_OBJS) $(GHTTP) Makefile
+	$(CC) $(LDFLAGS) -o $@ $(STATE_OBJS) $(GHTTP) -pthread -lrt -lm -ldl \
+		$(foreach f,$(STATE_WRAPS),-Wl,--wrap=$(f)) $(LDLIBS)
+endif
+-include output/obj/tests/state.d

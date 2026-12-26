@@ -10,244 +10,151 @@
  * 2024-01-08   XuHaiChun       Modify common list 
  */
 #include "CSLora.h"
+#include "base64.h"
+#include "parson.h"
 #include "userOptions.h"
-#include "CoreService.h"
-#include "CoreServiceInternal.h"
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
-#define  IRRWAVE_PREAMBLE           314
-#define  ACTWAVE_PREAMBLE           8
+#define ACTWAVE_PREAMBLE 8
 
-typedef enum {
-    UPDATE_TYPE_RF_CONF,
-    UPDATE_TYPE_IF_CONF,
-    UPDATE_TYPE_COORD,
-    UPDATE_TYPE_PACKET,
-    UPDATE_TYPE_PACKETACK,
-} UpdateType_t;
+typedef struct Packet {
+    struct Packet *next;
+    size_t length;
+    uint64_t receipt;
+    unsigned char data[];
+} Packet;
 
-typedef struct {
-    UpdateType_t type;
-    int index;
-    struct lgw_conf_rxrf_s rfconf;
-    struct lgw_conf_rxif_s ifconf;
-    struct coord_s coord;
-    char* str;
-} UpdateInfo_t;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static Packet *first, *last;
+static size_t queued;
+static uint32_t delivered;
+static uint64_t issued, handed_off;
 
-typedef struct TxpkListItem_st {
-    char* str;
-    struct list_head list;
-} TxpkListItem_t;
-
-static   TxpkListItem_t  s_txpkList;
-static   pthread_mutex_t s_txpkListLock = PTHREAD_MUTEX_INITIALIZER;  
-
-static void updateInMain(UpdateInfo_t* info)
+bool CSLoraLPFAddTxpk(const char *str)
 {
-    if (info->type == UPDATE_TYPE_PACKET) {
-        CSUplinkQueueInsert(info->str);
-        free(info->str);
-    }
-    
-    free(info);
+    return CSLoraEnqueueTracked(str, NULL);
 }
 
-void CSLoraLPFSend(const char* str)
+uint64_t CSLoraLastReceipt(void)
 {
-#if M_OPTION_ENABLE_CSLOG > 0
-    LOG("recv: %s", str);
-#endif
+    pthread_mutex_lock(&lock);
+    uint64_t id = handed_off;
+    pthread_mutex_unlock(&lock);
+    return id;
+}
 
-    UpdateInfo_t* info = NULL;
+bool CSLoraEnqueueTracked(const char *str, uint64_t *receipt)
+{
+    static const unsigned char prefix[] = {2, 0, 0, 3, '{', '"', 't', 'x', 'p', 'k', '"', ':'};
+    if (!str) {
+        return false;
+    }
+    size_t n = strnlen(str, CS_DOWNLINK_CAPACITY);
+    size_t length = sizeof(prefix) + n + 1;
+    if (length >= CS_DOWNLINK_CAPACITY) {
+        return false;
+    }
 
-    info = malloc(sizeof(UpdateInfo_t));
-    if (info) {
-        memset(info, 0, sizeof(UpdateInfo_t));
+    JSON_Value *root = json_parse_string(str);
+    JSON_Object *obj = json_value_get_object(root);
+    if (!obj) {
+        json_value_free(root);
+        return false;
+    }
+    bool priority = EN_ACT_PRIORITY && json_object_get_number(obj, "prea") == ACTWAVE_PREAMBLE;
+    json_value_free(root);
 
-        info->type = UPDATE_TYPE_PACKET;
-        info->str = malloc(strlen(str) + 1);
+    Packet *pkt = malloc(sizeof(*pkt) + length + 1);
+    if (!pkt) {
+        return false;
+    }
+    pkt->length = length;
+    pkt->next = NULL;
+    memcpy(pkt->data, prefix, sizeof(prefix));
+    memcpy(pkt->data + sizeof(prefix), str, n);
+    pkt->data[length - 1] = '}';
+    pkt->data[length] = '\0';
 
-        if (info->str) {
-            memset(info->str, 0, strlen(str) + 1);
-            strncpy(info->str, str, strlen(str));
-
-            CUTaskDelayDo(updateInMain, 0, info);
-        } else {
-            free(info);
-            info = NULL;
-        }
+    pthread_mutex_lock(&lock);
+    if (queued >= CS_DOWNLINK_LIMIT) {
+        pthread_mutex_unlock(&lock);
+        free(pkt);
+        return false;
+    }
+    pkt->receipt = 0;
+    if (receipt) {
+        *receipt = pkt->receipt = ++issued;
+    }
+    /* Preserve legacy ordering: newest control first, normal packets FIFO. */
+    if (!first) {
+        first = last = pkt;
+    } else if (priority) {
+        pkt->next = first;
+        first = pkt;
     } else {
-        exit(EXIT_FAILURE);
+        last->next = pkt;
+        last = pkt;
     }
+    ++queued;
+    pthread_mutex_unlock(&lock);
+    return true;
 }
 
-void CSLoraLPFAddTxpk(const char* str)
+int CSLoraLPFRecv(unsigned char *dst, int capacity)
 {
-    uint16_t preamble = 0;
-  
-    JSON_Value* root_val = NULL;
-    JSON_Object* txpk_obj = NULL;
-    JSON_Value* val = NULL;
-
-    TxpkListItem_t* item = (TxpkListItem_t *)malloc(sizeof(TxpkListItem_t));
-
-    if (item) {
-        item->str = CUStringDup(str);
-
-#if M_OPTION_ENABLE_CSLOG > 0
-        LOG("txpk:%s", item->str);
-#endif 
-        if (item->str) {
-#if EN_ACT_PRIORITY > 0
-           /* analysis node control type and actwave insert into list head*/
-			root_val = json_parse_string_with_comments(item->str);
-
-			if (root_val == NULL) {
-         
-                LOGERR("WARNING: [txpk] invalid JSON, exec aborted"); 	
-              
-                goto err;
-           
-       	    }
-
-            txpk_obj = json_value_get_object(root_val);
-           
-            if (txpk_obj == NULL) { 
-                
-                goto err;
-            }
-
-            val = json_object_get_value(txpk_obj, "prea");
-
-            if (val != NULL) {
-               
-                preamble = (int)json_value_get_number(val);
-            }
-
-            json_value_free(root_val);
-
-            pthread_mutex_lock(&s_txpkListLock);
-            
-            if (preamble == ACTWAVE_PREAMBLE) {
-                
-                list_add(&item->list, &s_txpkList.list); 
-            }
-            else {
-                list_add_tail(&item->list, &s_txpkList.list);
-            }
-
-            pthread_mutex_unlock(&s_txpkListLock);
-#else 
-            pthread_mutex_lock(&s_txpkListLock);
-            list_add_tail(&item->list, &s_txpkList.list);
-            pthread_mutex_unlock(&s_txpkListLock);
-#endif
-
-        } else {
-            free(item);
-        }
-        
-        return;
-    }
-err:
-    if (root_val) {
-        json_value_free(root_val);
-    }
-    
-    free(item->str);
-    free(item);
-}
-
-void CSLoraLPFUpdateRFConf(int index, struct lgw_conf_rxrf_s* rfconf)
-{
-    UpdateInfo_t* info = malloc(sizeof(UpdateInfo_t));
-
-    if (info) {
-        info->type = UPDATE_TYPE_RF_CONF;
-        info->rfconf = *rfconf;
-        info->index = index;
-
-        CUTaskDelayDo(updateInMain, 0, info);
-    }
-}
-
-int CSLoraLPFRecv(unsigned char *data, int len)
-{
-    if (list_empty(&s_txpkList.list)) {
-        CUSleepMS(1);
+    if (!dst || capacity <= 0) {
         return -1;
     }
-
-    TxpkListItem_t* item = list_first_entry(&s_txpkList.list, TxpkListItem_t, list);
-    
-    if (!item) return -1;
-    /*
-        Bytes | Function
-            :------ : | -------------------------------------------------------------------- -
-            0 | protocol version = 2
-            1 - 2 | random token
-            3 | PULL_RESP identifier 0x03
-            4 - end | JSON object, starting with{, ending with}, see section 6
-    */
-    printf("lora TX\r\n");
-    data[0] = 2;
-    data[1] = 0;
-    data[2] = 0;
-    data[3] = 3;
-
-    g_tCoreService.downCount++;
-    sprintf(data + 4, "{\"txpk\":%s}", item->str);
-  
-    pthread_mutex_lock(&s_txpkListLock);
-    
-    if (item) {
-      
-        list_del(&item->list);
+    pthread_mutex_lock(&lock);
+    Packet *pkt = first;
+    if (!pkt || pkt->length >= (size_t)capacity) {
+        pthread_mutex_unlock(&lock);
+        return -1;
     }
+    first = pkt->next;
+    if (!first) {
+        last = NULL;
+    }
+    --queued;
+    ++delivered;
+    if (pkt->receipt) {
+        handed_off = pkt->receipt;
+    }
+    pthread_mutex_unlock(&lock);
 
-    free(item->str);
-    free(item);
-
-    pthread_mutex_unlock(&s_txpkListLock);
-
-    return strlen(data + 4) + 4;
+    int n = (int)pkt->length;
+    memcpy(dst, pkt->data, pkt->length + 1);
+    free(pkt);
+    return n;
 }
 
-uint8_t CSLoraMessageType(const char * msg) {
-   
-    uint8_t payload[256];
-
-    JSON_Value* root_val = NULL;
-    JSON_Object* json_object = NULL;
-
-    uint8_t ret = WAVE_MESSAGE_INVAILD;
-
-    root_val = json_parse_string_with_comments(msg);
-    
-    if (root_val) {
-            
-        json_object = json_value_get_object(root_val);
-        char *paylod_str = json_object_get_string(json_object, "data");
-        
-        uint8_t size = b64_to_bin(paylod_str, strlen(paylod_str), payload, sizeof(payload));
-        
-        if (size > 0) {
-            
-            if (( WAVE_MESSAGE_UNCONFIRM == payload[0] ) &&  ( ( ( payload[10] >> 5 ) & 0x01 ) != 0x01 ) ) {
-                
-                ret = WAVE_MESSAGE_UNCONFIRM;
-            }
-        }
- 
-    }
-
-    json_value_free(root_val);
-  
-    return ret;
-}
-
-void CSLoraInit(void)
+uint32_t CSLoraDownCount(void)
 {
-    INIT_LIST_HEAD(&s_txpkList.list);
+    pthread_mutex_lock(&lock);
+    uint32_t count = delivered;
+    pthread_mutex_unlock(&lock);
+    return count;
 }
-/************************ (C) COPYRIGHT 2021 SHANDONG KEBAI.LTD *******************END OF FILE******/
+
+uint8_t CSLoraMessageType(const char *msg)
+{
+    JSON_Value *root = msg ? json_parse_string(msg) : NULL;
+    const char *data = json_object_get_string(json_value_get_object(root), "data");
+    uint8_t type = WAVE_MESSAGE_INVAILD;
+    if (data) {
+        uint8_t payload[256];
+        size_t n = strlen(data);
+        size_t body = strspn(data, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+        if (n <= 344 && (body == n || (n % 4 == 0 && n - body <= 2 &&
+                                      strspn(data + body, "=") == n - body)) &&
+            b64_to_bin(data, (int)n, payload, sizeof(payload)) >= 11 &&
+            payload[0] == WAVE_MESSAGE_UNCONFIRM && !(payload[10] & 0x20)) {
+            type = WAVE_MESSAGE_UNCONFIRM;
+        }
+    }
+    json_value_free(root);
+    return type;
+}

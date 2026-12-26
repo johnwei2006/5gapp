@@ -10,206 +10,187 @@
  * 2023-12-23    XuHaiChun      Add gateway heartbeat config
  * 2024-11-14    XuhaiChun      Add some log use for hb and keepalive 
  */
-#include "Common.h"
 #include "Config.h"
+#include "parson.h"
 
-#define CONFIG_FILE_PATH "global_conf.json"
-#define GATEWAY_CONF_KEY "gwConf"
-#define CONF_MODELID "modelid"
-#define CONF_DEVICEID "deviceid"
-#define CONF_PROJECTID "projectid"
-#define CONF_GATEWAYID "gatewayid"
-#define CONF_SERVERADDRESS "serverAddress"
-#define CONF_CLIENTID "clientid"
-#define CONF_KEEPALIVEINTERVAL  "keepaliveInterval"
-#define CONF_HEARTBEATINTERVAL  "heartbeatInterval"
-#define CONF_ENABLE_GPS "enableGPS"
-#define CONF_FAKE_GPS "fakeGPS"
-#define SX130X_CONF_KEY "SX130x_conf"
-#define SX130X_RADIO0_FREQ "radio_0.freq"
-#define SX130X_RADIO1_FREQ "radio_1.freq"
+#include <ctype.h>
+#include <errno.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
 
-#define LORA_FREQ_GROUP_NUM     10
-#define LORA_RADIO_NUM          2
-
-uint32_t radio_freq_group[LORA_FREQ_GROUP_NUM][LORA_RADIO_NUM] = {
-    {470600000, 471400000},
-    {472200000, 473000000},
-    {473800000, 474600000},
-    {475400000, 476200000},
-    {486200000, 487000000},
-    {487800000, 488600000},
-    {479000000, 479800000},
-    {480800000, 481600000},
-    {482600000, 483400000},
-    {484400000, 485200000},
+/* Index is the frequency group sent to the platform. Keep the wire order. */
+static const struct {
+    uint32_t radio0, radio1, control;
+} groups[] = {
+    {470600000, 471400000, 476700000},
+    {472200000, 473000000, 476700000},
+    {473800000, 474600000, 478700000},
+    {475400000, 476200000, 477100000},
+    {486200000, 487000000, 483900000},
+    {487800000, 488600000, 489500000},
+    {479000000, 479800000, 478500000},
+    {480800000, 481600000, 480300000},
+    {482600000, 483400000, 482100000},
+    {484400000, 485200000, 485700000},
 };
-//TODO
-uint32_t  radio_freqctrl_channel[10] = { 476700000 , 476700000 ,478700000 ,477100000 ,483900000, 489500000, 478500000, 480300000 ,482100000 ,485700000 };
 
-static ConfigInfo_t s_configInfo;
-static char s_clientId_buf[64];
+static ConfigInfo_t current;
+/* Owns all borrowed strings in current. No getter performs I/O. */
+static JSON_Value *document;
 
-void ConfigInit(void)
+static int interval(const JSON_Object *gw, const char *key, uint16_t *out)
 {
-	FILE *fp = NULL;
-	char buf[100];
-    uint32_t radio0;
-    uint32_t radio1;
-    /* Parse config files */
-    JSON_Value *json = json_parse_file_with_comments(CONFIG_FILE_PATH);
-    if (json == NULL) {
-        LOGERR("Config file parse fail.");
-        exit(EXIT_FAIL);
+    const JSON_Value *value = json_object_get_value(gw, key);
+    if (!value) {
+        return 0; /* CSStart applies the protocol minimum. */
     }
-    /* Get gwConfig json object */
-    JSON_Object *conf = json_object_get_object(json_value_get_object(json), GATEWAY_CONF_KEY);
-    if (conf == NULL) {
-        LOGERR("Config file does not have %s.", GATEWAY_CONF_KEY);
-        return;
+    double n = json_value_get_number(value);
+    if (json_value_get_type(value) != JSONNumber || !isfinite(n) ||
+        n < 0 || n > UINT16_MAX || n != floor(n)) {
+        return -1;
     }
-
-    const char *str = json_object_get_string(conf, CONF_MODELID);
-    if (str != NULL) {
-        s_configInfo.modelid = CUStringDup(str);
-
-        //free(s_configInfo.modelid);
-        LOG("modelid = %s", s_configInfo.modelid);
-    }
-
-    str = json_object_get_string(conf, CONF_DEVICEID);
-    if (str != NULL) {
-        s_configInfo.deviceid = CUStringDup(str);
-        LOG("deviceid = %s", s_configInfo.deviceid);
-    }
-
-    str = json_object_get_string(conf, CONF_PROJECTID);
-    if (str != NULL) {
-        s_configInfo.projectid = CUStringDup(str);
-        LOG("projectid = %s", s_configInfo.projectid);
-    }
-
-    str = json_object_get_string(conf, CONF_GATEWAYID);
-    if (str != NULL) {
-        s_configInfo.gatewayid_str = CUStringDup(str);
-        if (sscanf(s_configInfo.gatewayid_str, "%x", &s_configInfo.gatewayid) < 0)
-            exit(EXIT_FAIL);
-        LOG("gatewayid_str = %s, gatewayid: 0x%x", s_configInfo.gatewayid_str, s_configInfo.gatewayid);
-    }
-
-    str = json_object_get_string(conf, CONF_SERVERADDRESS);
-    if (str != NULL) {
-        s_configInfo.serverAddress = CUStringDup(str);
-        //LOG("serverAddress = %s", s_configInfo.serverAddress);
-    } else {
-        LOG("Getting serverAddress configuration failed");
-        exit(EXIT_FAIL);
-    }
-    s_configInfo.keepaliveInterval = (uint16_t)json_object_get_number(conf, CONF_KEEPALIVEINTERVAL);
-    LOG("CFG-INFO:keepaliveInterval = %d", s_configInfo.keepaliveInterval);
-    s_configInfo.heartbeatInterval = (uint16_t)json_object_get_number(conf, CONF_HEARTBEATINTERVAL);
-    LOG("CFG-INFO:heartbeatInterval = %d", s_configInfo.heartbeatInterval);
-    s_configInfo.enableGPS = (char)json_object_get_number(conf, CONF_ENABLE_GPS);
-    LOG("enableGPS = %d", s_configInfo.enableGPS);
-
-    JSON_Array *fakeGPSArr = json_object_get_array(conf, CONF_FAKE_GPS);
-    if (fakeGPSArr) {
-        s_configInfo.fakeGPS.lat = json_array_get_number(fakeGPSArr, 0);
-        s_configInfo.fakeGPS.lon = json_array_get_number(fakeGPSArr, 1);
-        s_configInfo.fakeGPS.alt = json_array_get_number(fakeGPSArr, 2);
-        LOG("fake gps,lat=%lf lon=%lf alt=%lf",
-            s_configInfo.fakeGPS.lat,
-            s_configInfo.fakeGPS.lon,   
-            s_configInfo.fakeGPS.alt);
-    }
-  
-    /* Get SX130x_config json object */
-    JSON_Object *sx130x_conf = json_object_get_object(json_value_get_object(json), SX130X_CONF_KEY);
-    if (sx130x_conf == NULL) {
-        LOGERR("SX130x Config object does not have %s.", SX130X_CONF_KEY);
-        exit(EXIT_FAIL);
-    }
-    /* Get SX130x_config radio.0_1 freq value and computing freqgroup value */
-    radio0 = (uint32_t)json_object_dotget_number(sx130x_conf, SX130X_RADIO0_FREQ);
-    radio1 = (uint32_t)json_object_dotget_number(sx130x_conf, SX130X_RADIO1_FREQ);
-    for (int i = 0; i < LORA_FREQ_GROUP_NUM; i++) {
-        if ((radio0 == radio_freq_group[i][0]) && (radio1 == radio_freq_group[i][1])) {
-            s_configInfo.freqgroup = i;
-            break;
-        }
-    }
-
-    json_value_free(json);
-
-    /* Read App VERSION */
-    fp = fopen("VERSION", "r");
-
-	if (fp) {
-
-	    memset(buf,0, sizeof(buf));
-        fread(buf, 1, 100, fp);
-        LOG("read VERSION %s\r\n", s_configInfo.version);
-        int rc = sscanf(buf, "%s", s_configInfo.version);
-        fclose(fp);
-    }
-	
+    *out = (uint16_t)n;
+    return 0;
 }
 
-static void gw_clientid_generate(void) {
-    
-    JSON_Value* json = json_parse_file_with_comments(CONFIG_FILE_PATH);
-    if (json == NULL) {
-        LOGERR("Config file parse fail.");
-        return;
+static int gps_config(const JSON_Object *gw, ConfigInfo_t *cfg)
+{
+    const JSON_Value *enable = json_object_get_value(gw, "enableGPS");
+    if (json_value_get_type(enable) == JSONBoolean) {
+        cfg->enableGPS = json_value_get_boolean(enable);
+    } else if (enable) {
+        double n = json_value_get_number(enable);
+        if (json_value_get_type(enable) != JSONNumber || (n != 0 && n != 1)) {
+            return -1;
+        }
+        cfg->enableGPS = (char)n;
     }
 
-    JSON_Object* conf = json_object_get_object(json_value_get_object(json), GATEWAY_CONF_KEY);
-    if (conf == NULL) {
-        LOGERR("Config file does not have %s.", GATEWAY_CONF_KEY);
-        return;
+    if (!json_object_get_value(gw, "fakeGPS")) {
+        return 0;
+    }
+    const JSON_Array *gps = json_object_get_array(gw, "fakeGPS");
+    if (json_array_get_count(gps) != 3) {
+        return -1;
+    }
+    for (size_t i = 0; i < 3; ++i) {
+        if (json_value_get_type(json_array_get_value(gps, i)) != JSONNumber ||
+            !isfinite(json_array_get_number(gps, i))) {
+            return -1;
+        }
+    }
+    cfg->fakeGPS.lat = json_array_get_number(gps, 0);
+    cfg->fakeGPS.lon = json_array_get_number(gps, 1);
+    cfg->fakeGPS.alt = json_array_get_number(gps, 2);
+    return fabs(cfg->fakeGPS.lat) <= 90 && fabs(cfg->fakeGPS.lon) <= 180 ? 0 : -1;
+}
+
+static const char *parse_config(JSON_Object *root, ConfigInfo_t *cfg)
+{
+    const JSON_Object *gw = json_object_get_object(root, "gwConf");
+    if (!gw) {
+        return "gwConf";
+    }
+    cfg->modelid = json_object_get_string(gw, "modelid");
+    cfg->deviceid = json_object_get_string(gw, "deviceid");
+    cfg->projectid = json_object_get_string(gw, "projectid");
+    cfg->gatewayid_str = json_object_get_string(gw, "gatewayid");
+    cfg->serverAddress = json_object_get_string(gw, "serverAddress");
+
+    if (!cfg->projectid || !*cfg->projectid || strpbrk(cfg->projectid, "/+# \r\n\t")) {
+        return "gwConf.projectid";
+    }
+    if (!cfg->serverAddress || !*cfg->serverAddress || strpbrk(cfg->serverAddress, " \r\n\t")) {
+        return "gwConf.serverAddress";
+    }
+    const char *id = cfg->gatewayid_str;
+    if (id && id[0] == '0' && (id[1] == 'x' || id[1] == 'X')) {
+        id += 2;
+    }
+    if (!id || !*id || strlen(id) > 16 || id[strspn(id, "0123456789abcdefABCDEF")]) {
+        return "gwConf.gatewayid";
+    }
+    /* MQTT uses the full text; the radio header carries only the low 32 bits. */
+    cfg->gatewayid = (uint32_t)strtoull(id, NULL, 16);
+    if (strlen(cfg->gatewayid_str) + strlen(cfg->projectid) + 3 >= sizeof(cfg->clientid)) {
+        return "clientid (gatewayid + projectid too long)";
+    }
+    if (interval(gw, "keepaliveInterval", &cfg->keepaliveInterval)) {
+        return "gwConf.keepaliveInterval";
+    }
+    if (interval(gw, "heartbeatInterval", &cfg->heartbeatInterval)) {
+        return "gwConf.heartbeatInterval";
+    }
+    if (gps_config(gw, cfg)) {
+        return "gwConf.enableGPS or fakeGPS";
+    }
+
+    const JSON_Object *radio = json_object_get_object(root, "SX130x_conf");
+    if (!radio) {
+        return "SX130x_conf";
+    }
+    double f0 = json_object_dotget_number(radio, "radio_0.freq");
+    double f1 = json_object_dotget_number(radio, "radio_1.freq");
+    for (size_t i = 0; i < sizeof(groups) / sizeof(groups[0]); ++i) {
+        if (f0 == groups[i].radio0 && f1 == groups[i].radio1) {
+            cfg->freqgroup = i;
+            return NULL;
+        }
+    }
+    return "SX130x_conf radio_0.freq / radio_1.freq (unsupported pair)";
+}
+
+static int read_version(const char *path, ConfigInfo_t *cfg)
+{
+    FILE *fp = fopen(path, "r");
+    if (!fp) {
+        return errno == ENOENT ? 0 : -1;
+    }
+    int c;
+    do {
+        c = fgetc(fp);
+    } while (isspace(c));
+    size_t n = 0;
+    while (c != EOF && !isspace(c) && n < sizeof(cfg->version) - 1) {
+        if (!isprint(c) || c == '"' || c == '\\') {
+            break;
+        }
+        cfg->version[n++] = (char)c;
+        c = fgetc(fp);
+    }
+    int valid = n > 0 && (c == EOF || isspace(c)) && !ferror(fp);
+    return fclose(fp) == 0 && valid ? 0 : -1;
+}
+
+int ConfigLoad(const char *path, const char *version_path)
+{
+    JSON_Value *next = json_parse_file_with_comments(path);
+    ConfigInfo_t cfg = {0};
+    const char *error = next ? parse_config(json_value_get_object(next), &cfg) : "JSON file";
+    if (error) {
+        fprintf(stderr, "%s: missing or invalid %s\n", path, error);
+        json_value_free(next);
+        return -1;
+    }
+    if (read_version(version_path, &cfg)) {
+        fprintf(stderr, "%s: unreadable or invalid version\n", version_path);
+        json_value_free(next);
+        return -1;
     }
 
     srand((unsigned)time(NULL));
-    sprintf(s_clientId_buf, "%s%s%02d", s_configInfo.gatewayid_str, s_configInfo.projectid, (uint8_t)rand());
-    s_configInfo.clientid = s_clientId_buf;
-   
-    LOG("clientid = %s", s_configInfo.clientid);
-
-    json_object_set_string(conf, CONF_CLIENTID, s_configInfo.clientid);
-    
-    json_serialize_to_file_pretty(json, CONFIG_FILE_PATH);
- 
-    json_value_free(json);
+    snprintf(cfg.clientid, sizeof(cfg.clientid), "%s%s%02u",
+             cfg.gatewayid_str, cfg.projectid, (unsigned)(rand() & 255));
+    json_value_free(document);
+    document = next;
+    current = cfg;
+    return 0;
 }
 
-ConfigInfo_t *ConfigGetInfo(void)
-{
-    static uint8_t cilentid_generate_flag = false;
-
-    if (!cilentid_generate_flag) {
-        
-        cilentid_generate_flag = true;
-        gw_clientid_generate();
-    }
-  
-    return &s_configInfo;
-}
-
-uint32_t ConfigGetInfoGwId(void)
-{
-    return s_configInfo.gatewayid;
-}
-
-uint32_t ConfigGetInfoFreqGroup(void)
-{
-    return s_configInfo.freqgroup;
-}
-
-uint32_t GetInfoCtrChannelFreq(void) {
-
-    uint32_t freqgroup = ConfigGetInfoFreqGroup();
-    
-    return radio_freqctrl_channel[freqgroup];
-}
-
-/************************ (C) COPYRIGHT 2021 SHANDONG KEBAI.LTD *******************END OF FILE******/
+const ConfigInfo_t *ConfigGetInfo(void) { return &current; }
+uint32_t ConfigGetInfoGwId(void) { return current.gatewayid; }
+uint32_t ConfigGetInfoFreqGroup(void) { return current.freqgroup; }
+uint32_t GetInfoCtrChannelFreq(void) { return groups[current.freqgroup].control; }

@@ -9,3 +9,7 @@
 *.out
 *.swp
 *output
+
+/compile_commands.json
+/global_conf.json
+/lora.db*

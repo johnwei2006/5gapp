@@ -14,255 +14,137 @@
 #include  "NetCtxConnectManager.h"
 #include  "NetNtpService.h" 
 
-#define      DEFAULT_SECOND_UNIT          (1000)
-#define		 DEFAULT_KEEPALIVE_PERIOD     (5 * DEFAULT_SECOND_UNIT) /*5s*/
-#define      DEFAULT_RECONNNECT_TIME      (5 * DEFAULT_SECOND_UNIT) /*5s*/
-#define		 DEFAULT_RETRIES_MAXCOUNT      3
-#define	     DEFAULT_BUFFER_SIZE		   32
-#define      DEFAULT_RECONNECT_MAX         48 //(5 * 48= 240s)
-
-typedef struct NetHeartbeatItem_st {
-	uint32_t mid;
-	uint64_t sendTime;
-	char jsonStr[DEFAULT_BUFFER_SIZE];
-	CULIST_ENTRY(struct NetHeartbeatItem_st);
-} NetHeartbeatItem_t;
+#define RECONNECT_MS 5000
+#define RECONNECT_LIMIT 48
 
 static MQTTAsync_connectOptions			s_tMqttconnectInfo =    MQTTAsync_connectOptions_initializer;
 static MQTTAsync_disconnectOptions	    s_tMqttdisconnet_opts = MQTTAsync_disconnectOptions_initializer;
-static NetHeartbeatItem_t			    s_tUplinkHeartbeatList;
-static netCtx_t                         *s_net_context;
-
-netCtx_t *NetCtxServiceCreate(void) {
-	
-	netCtx_t* ctx = NULL;
-
-	ctx = malloc(sizeof(netCtx_t));
-	
-	if (ctx) {
-		
-		ctx->pri = malloc(sizeof(netCtxPri_t));
-
-		if (ctx->pri) {
-			memset(ctx->pri, 0, sizeof(netCtxPri_t));
-			return ctx;
-		}
-		else {
-			
-			free(ctx);
-			ctx = NULL;
-		}
-	}
-
-	return NULL;
+netCtx_t *NetCtxServiceCreate(void)
+{
+    netCtx_t *ctx = malloc(sizeof(*ctx));
+    if (!ctx) {
+        return NULL;
+    }
+    ctx->pri = malloc(sizeof(*ctx->pri));
+    if (!ctx->pri) {
+        free(ctx);
+        return NULL;
+    }
+    memset(ctx->pri, 0, sizeof(*ctx->pri));
+    if (pthread_mutex_init(&ctx->pri->connectionLock, NULL)) {
+        free(ctx->pri);
+        free(ctx);
+        return NULL;
+    }
+    return ctx;
 }
 
-void NetCtxServiceDestory(netCtx_t *ctx) {
-
-	if (ctx) {
-		
-		if (ctx->pri) {
-			
-			free(ctx->pri);
-			ctx->pri = NULL;
-		}
-
-		free(ctx);
-		ctx = NULL;
-	}
+void NetCtxServiceDestory(netCtx_t *ctx)
+{
+    if (ctx) {
+        pthread_mutex_destroy(&ctx->pri->connectionLock);
+        free(ctx->pri->OTA.id);
+        free(ctx->pri);
+        free(ctx);
+    }
 }
 
-int NetCtxSetPlatformCfg(netCtx_t *ctx, netCtxPlatformCfg_t *cfg) {
+int NetCtxSetPlatformCfg(netCtx_t *ctx, netCtxPlatformCfg_t *cfg)
+{
+    if (!ctx || !ctx->pri || !cfg || !cfg->projectid || !cfg->gatewayid ||
+        !cfg->serverUrl || !cfg->clientid || ctx->pri->MqttItem_t.Client) {
+        return -1;
+    }
 
-    int i;
-	int ret = -1;
-	static uint8_t  sflag;
-    char buf[128];
+    MqttState *mqtt = &ctx->pri->MqttItem_t;
+    const struct {
+        char *target;
+        const char *direction;
+        unsigned code;
+    } topics[] = {
+        {mqtt->topic_gw_fault_uplink, "uc", 66},
+        {mqtt->topic_gw_msg_uplink, "uc", 67},
+        {mqtt->topic_gw_msg_resp, "uc", 65},
+        {mqtt->topic_gw_msg_ota_resp, "uc", 64},
+        {mqtt->topic_gw_msg_node_ota_resp, "uc", 63},
+        {mqtt->topic_gw_msg_will, "uc", 69},
+        {mqtt->topic_gw_msg_history_uplink, "uc", 70},
+        {mqtt->topic_gw_msg_reboot_resp, "uc", 71},
+        {mqtt->topic_gw_msg_heartbeat_uplink, "uc", 72},
+        {mqtt->topic_ns_msg_resp, "cp", 15},
+        {mqtt->topic_ns_msg_downlink, "cp", 17},
+        {mqtt->topic_ns_opt_downlink, "cp", 18},
+        {mqtt->topic_ns_ota_notify, "cp", 14},
+        {mqtt->topic_ns_node_ota_nofify, "cp", 13},
+        {mqtt->topic_ns_reboot_nodify, "cp", 21},
+        {mqtt->topic_ns_heartbeat_resp, "cp", 22},
+    };
 
-	if (ctx && ctx->pri) {
-		if (!sflag) {
-			sflag = 1;
-			memcpy(&ctx->platformCfg, cfg, sizeof(netCtxPlatformCfg_t));
-			memcpy(&ctx->pri->MqttItem_t.conopts, &s_tMqttconnectInfo, sizeof(s_tMqttconnectInfo));
-			memcpy(&ctx->pri->MqttItem_t.disc_opts, &s_tMqttdisconnet_opts, sizeof(s_tMqttdisconnet_opts));
-			
-			ctx->pri->MqttItem_t.conopts.keepAliveInterval = cfg->keepAliveInterval;
-            /* Initial MQTT Topic */
-            /* Initial gw_fault_uplink topic, gateway into cloud platform */
-            memset(buf, 0, sizeof(buf));
-            i = snprintf((char *)buf, sizeof(buf), "kebai/v301/uc/%s/%s/66", cfg->projectid, cfg->gatewayid);
-            ctx->pri->MqttItem_t.topic_gw_fault_uplink = CUStringDup(buf);
-            CULog("gw_fault_uplink: %s, topic length: %d", ctx->pri->MqttItem_t.topic_gw_fault_uplink, i);
+    for (size_t i = 0; i < sizeof(topics) / sizeof(topics[0]); ++i) {
+        int n = snprintf(topics[i].target, TOPIC_CAPACITY, "kebai/v301/%s/%s/%s/%u",
+                         topics[i].direction, cfg->projectid, cfg->gatewayid, topics[i].code);
+        if (n < 0 || n >= TOPIC_CAPACITY) {
+            return -1;
+        }
+    }
 
-            /* Initial gw_msg_uplink topic, gateway into cloud platform */
-            memset(buf, 0, sizeof(buf));
-            i = snprintf((char *)buf, sizeof(buf), "kebai/v301/uc/%s/%s/67", cfg->projectid, cfg->gatewayid);
-            ctx->pri->MqttItem_t.topic_gw_msg_uplink = CUStringDup(buf);
-            CULog("gw_msg_uplink: %s, topic length: %d", ctx->pri->MqttItem_t.topic_gw_msg_uplink, i);
-
-            /* Initial gw_msg_resp topic, gateway into cloud platform */
-            memset(buf, 0, sizeof(buf));
-            i = snprintf((char *)buf, sizeof(buf), "kebai/v301/uc/%s/%s/65", cfg->projectid, cfg->gatewayid);
-            ctx->pri->MqttItem_t.topic_gw_msg_resp = CUStringDup(buf);
-            CULog("gw_msg_resp: %s, topic length: %d", ctx->pri->MqttItem_t.topic_gw_msg_resp, i);
-		
-			 /* Initial gw_msg_ota_resp topic, gateway into cloud platform */
-			memset(buf, 0, sizeof(buf));
-			i = snprintf((char*)buf, sizeof(buf), "kebai/v301/uc/%s/%s/64", cfg->projectid, cfg->gatewayid);
-			ctx->pri->MqttItem_t.topic_gw_msg_ota_resp = CUStringDup(buf);
-			CULog("gw_msg_ota_resp: %s, topic length: %d", ctx->pri->MqttItem_t.topic_gw_msg_ota_resp, i);		
-
-
-			/* Initial gw_msg_node_ota_resp topic, gateway into cloud platform */
-			memset(buf, 0, sizeof(buf));
-			i = snprintf((char*)buf, sizeof(buf), "kebai/v301/uc/%s/%s/63", cfg->projectid, cfg->gatewayid);
-			ctx->pri->MqttItem_t.topic_gw_msg_node_ota_resp = CUStringDup(buf);
-			CULog("gw_msg_node_ota_resp: %s, topic length: %d", ctx->pri->MqttItem_t.topic_gw_msg_node_ota_resp, i);
-
-            /* Initial gw_msg_will topic, gateway into cloud platform */
-            memset(buf, 0, sizeof(buf));
-            i = snprintf((char *)buf, sizeof(buf), "kebai/v301/uc/%s/%s/69", cfg->projectid,  cfg->gatewayid);
-            ctx->pri->MqttItem_t.topic_gw_msg_will = CUStringDup(buf);
-            CULog("gw_msg_will: %s, topic length: %d", ctx->pri->MqttItem_t.topic_gw_msg_will, i);
-
-			/* Initial gw_msg_history uplink topic, gateway into cloud platform */
-			memset(buf, 0, sizeof(buf));
-			i = snprintf((char*)buf, sizeof(buf), "kebai/v301/uc/%s/%s/70", cfg->projectid, cfg->gatewayid);
-			ctx->pri->MqttItem_t.topic_gw_msg_history_uplink = CUStringDup(buf);
-			CULog("gw_msg_history: %s, topic length: %d", ctx->pri->MqttItem_t.topic_gw_msg_history_uplink, i);
-
-			/* Initial gw_msg_reboot resp topic, gateway into cloud platform */
-			memset(buf, 0, sizeof(buf));
-			i = snprintf((char*)buf, sizeof(buf), "kebai/v301/uc/%s/%s/71", cfg->projectid, cfg->gatewayid);
-			ctx->pri->MqttItem_t.topic_gw_msg_reboot_resp = CUStringDup(buf);
-			CULog("gw_msg_reoot_resp: %s, topic length: %d", ctx->pri->MqttItem_t.topic_gw_msg_reboot_resp, i);
-			
-			/*Initial ge_msg_heatbeat uplink topic, gateway into cloub platform*/
-			memset(buf, 0, sizeof(buf));
-			i = snprintf((char*)buf, sizeof(buf), "kebai/v301/uc/%s/%s/72", cfg->projectid, cfg->gatewayid);
-			ctx->pri->MqttItem_t.topic_gw_msg_heartbeat_uplink = CUStringDup(buf);
-			CULog("ge_msg_heatbeat: %s, topic length: %d", ctx->pri->MqttItem_t.topic_gw_msg_heartbeat_uplink, i);
-
-            /* Initial ns_msg_resp topic, cloud platform into gateway or nodes */
-            memset(buf, 0, sizeof(buf));
-            i = snprintf((char *)buf, sizeof(buf), "kebai/v301/cp/%s/%s/15", cfg->projectid, cfg->gatewayid);
-            ctx->pri->MqttItem_t.topic_ns_msg_resp = CUStringDup(buf);
-            CULog("ns_msg_resp: %s, topic length: %d", ctx->pri->MqttItem_t.topic_ns_msg_resp, i);
-
-            /* Initial ns_msg_downlink topic, cloud platform into gateway or nodes */
-            memset(buf, 0, sizeof(buf));
-            i = snprintf((char *)buf, sizeof(buf), "kebai/v301/cp/%s/%s/17", cfg->projectid,  cfg->gatewayid);
-            ctx->pri->MqttItem_t.topic_ns_msg_downlink = CUStringDup(buf);
-            CULog("ns_msg_downlink: %s, topic length: %d", ctx->pri->MqttItem_t.topic_ns_msg_downlink, i);
-
-            /* Initial ns_opt_downlink topic, cloud platform into gateway or nodes */
-            memset(buf, 0, sizeof(buf));
-            i = snprintf((char *)buf, sizeof(buf), "kebai/v301/cp/%s/%s/18", cfg->projectid,  cfg->gatewayid);
-            ctx->pri->MqttItem_t.topic_ns_opt_downlink = CUStringDup(buf);
-            CULog("ns_opt_downlink: %s, topic length: %d", ctx->pri->MqttItem_t.topic_ns_opt_downlink, i);
-
-			/* Initial ns_ota_notify topic, cloud platform into gateway */
-			memset(buf, 0, sizeof(buf));
-			i = snprintf((char*)buf, sizeof(buf), "kebai/v301/cp/%s/%s/14", cfg->projectid,  cfg->gatewayid);
-			ctx->pri->MqttItem_t.topic_ns_ota_notify = CUStringDup(buf);
-			CULog("ns_ota_notify: %s, topic length: %d", ctx->pri->MqttItem_t.topic_ns_ota_notify, i);
-
-			/* Initial ns_node_ota_notify topic, cloud platform into gateway */
-			memset(buf, 0, sizeof(buf));
-			i = snprintf((char*)buf, sizeof(buf), "kebai/v301/cp/%s/%s/13", cfg->projectid,  cfg->gatewayid);
-			ctx->pri->MqttItem_t.topic_ns_node_ota_nofify = CUStringDup(buf);
-			CULog("ns_node_ota_notify: %s, topic length: %d", ctx->pri->MqttItem_t.topic_ns_node_ota_nofify, i);
-
-			/* Initial ns_gw_reboot_notify topic, cloud platform into gateway */
-			memset(buf, 0, sizeof(buf));
-			i = snprintf((char*)buf, sizeof(buf), "kebai/v301/cp/%s/%s/21", cfg->projectid, cfg->gatewayid);
-			ctx->pri->MqttItem_t.topic_ns_reboot_nodify = CUStringDup(buf);
-			CULog("ns_gw_reboot_notify: %s, topic length: %d", ctx->pri->MqttItem_t.topic_ns_reboot_nodify, i);
-
-			/* Initial ns_gw_heartbeat_resp topic, cloud platform into gateway */
-			memset(buf, 0, sizeof(buf));
-			i = snprintf((char*)buf, sizeof(buf), "kebai/v301/cp/%s/%s/22", cfg->projectid, cfg->gatewayid);
-			ctx->pri->MqttItem_t.topic_ns_heartbeat_resp = CUStringDup(buf);
-			CULog("ns_gw_heartbeat_resp: %s, topic length: %d", ctx->pri->MqttItem_t.topic_ns_heartbeat_resp, i);
-		}	
-			
-	   ret = MQTTAsync_create(&ctx->pri->MqttItem_t.Client, cfg->serverUrl, cfg->clientid,MQTTCLIENT_PERSISTENCE_NONE, NULL);
-
-	   if (ret != MQTTASYNC_SUCCESS) {
-		
-#ifndef __WIN__
-		   system("reboot");
-#endif 
-	   }
-		
-	}
-
-	return ret;
+    ctx->platformCfg = *cfg;
+    memcpy(&mqtt->conopts, &s_tMqttconnectInfo, sizeof(mqtt->conopts));
+    memcpy(&mqtt->disc_opts, &s_tMqttdisconnet_opts, sizeof(mqtt->disc_opts));
+    mqtt->conopts.keepAliveInterval = cfg->keepAliveInterval;
+    return MQTTAsync_create(&mqtt->Client, cfg->serverUrl, cfg->clientid,
+                            MQTTCLIENT_PERSISTENCE_NONE, NULL);
 }
 
-void NetCtxSetEventHandler(netCtx_t* ctx, EventHandler_t eventHandleFunc) {
-
-	ctx->pri->eventHandler = eventHandleFunc;
+void NetCtxSetEventHandler(netCtx_t *ctx, EventHandler_t handler)
+{
+    ctx->pri->eventHandler = handler;
 }
 
-	
-void NetCtxServiceBackPoll(netCtx_t* ctx) {
-	if (ctx && ctx->pri) {
-		
-		if (ctx->pri->connStatus == NETDEF_SERVER_STATUS_CS_UNCONNECTE || ctx->pri->connStatus == NETDEF_SERVER_STATUS_OUTLINE) {
- 	
-			if (ctx->pri->reconnTime < CUTickMS()) {
+void NetCtxServiceBackPoll(netCtx_t *ctx)
+{
+    netCtxPri_t *pri = ctx->pri;
+    uint64_t now = CUTickMS();
+    pthread_mutex_lock(&pri->connectionLock);
+    bool offline = pri->connStatus == NETDEF_SERVER_STATUS_CS_UNCONNECTE ||
+                   pri->connStatus == NETDEF_SERVER_STATUS_OUTLINE;
+    if (!offline || now < pri->reconnTime) {
+        pthread_mutex_unlock(&pri->connectionLock);
+        return;
+    }
+    pri->reconnTime = now + RECONNECT_MS;
+    unsigned attempts = ++pri->reconnCount;
+    pthread_mutex_unlock(&pri->connectionLock);
 
-				ctx->pri->reconnTime = CUTickMS() + DEFAULT_RECONNNECT_TIME;
-				ctx->pri->reconnCount++;
-			
-				if (ctx->pri->reconnCount > DEFAULT_RECONNECT_MAX) {
-#ifndef __WIN__
-					system("reboot");
-					
-#endif
-				}
-				/*mqtt client reconnect*/
-				NetCtxConnectionManagerStart(ctx);
-			
-				CULog("mqtt client start reconnect(%d)", ctx->pri->reconnCount);
-			}
-     	
-		}
-
-	}
+    if (attempts > RECONNECT_LIMIT) {
+        system("reboot");
+    }
+    NetCtxConnectionManagerStart(ctx);
+    CULog("MQTT reconnect attempt %u", attempts);
 }
 
-void NetCtxServiceHandlePoll(netCtx_t* ctx) {
-
-	NetCtxJsonHandlerPoll(ctx);
+void NetCtxServiceHandlePoll(netCtx_t *ctx)
+{
+    NetCtxJsonHandlerPoll(ctx);
 }
 
-static void keepalive_taskHandle(void* arg) {
-	
-	NetCtxJsonSendUplink(s_net_context, (void *)1, T_KEEPALIVE);
+static void heartbeat(void *arg)
+{
+    CUTask_t *task = arg;
+    NetCtxJsonSendUplink(task->userdata2, NULL, T_KEEPALIVE, NULL);
 }
 
-void NetServiceInitialize(netCtx_t* ctx) {
-	
-	uint32_t send_keepliave_period;
-
-	NetCtxJsonHandle_Init(ctx);
-	NetNtpServiceInitialize(ctx);
-#if GW_HEARTBEAT_ENABLE > 0
-#ifdef __WIN__
-	send_keepliave_period = DEFAULT_KEEPALIVE_PERIOD;
-#else 
-	send_keepliave_period = ctx->platformCfg.heartbeatInterval * DEFAULT_SECOND_UNIT;
-#endif
-	printf("send_keepliave_period = %d\r\n", send_keepliave_period);
-	s_net_context = ctx;
-	CUTask_t* keepalive_task = CUTaskCreate(keepalive_taskHandle, send_keepliave_period, 1, s_net_context, CU_PRIORITYLOW);
-	if (!keepalive_task) {
-		LOGERR("Create keepalive_task failed.");
-		exit(EXIT_FAILURE);
-	}
-	CUTaskSchdule(keepalive_task);
+void NetServiceInitialize(netCtx_t *ctx)
+{
+    NetCtxJsonHandle_Init(ctx);
+    NetNtpServiceInitialize(ctx);
+#if GW_HEARTBEAT_ENABLE
+    uint32_t period = ctx->platformCfg.heartbeatInterval * 1000u;
+    CUTask_t *task = CUTaskCreate(heartbeat, period, 1, ctx, CU_PRIORITYLOW);
+    if (!task) {
+        LOGERR("Cannot create heartbeat task");
+        exit(EXIT_FAILURE);
+    }
+    CUTaskSchdule(task);
 #endif
 }
-/************************ (C) COPYRIGHT 2021 SHANDONG KEBAI.LTD *******************END OF FILE******/

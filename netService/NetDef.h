@@ -48,7 +48,6 @@ typedef signed long long    mint64_t;
 #define   EVENT_RECV_GW_REBOOT_NODIFY  0x07
 #define   EVENT_RECV_HEARTBEAT_RESP    0x08    
 
-#define   ARRAY_SIZE(x)   (sizeof(x) / sizeof(x[0]))
 #define   ASSERT(exp)     if(!(exp))mlog("ERROR: ASSERT FAIL!!!, %s [%s]", #exp, __func__);
 
 #endif //!#NETDEF_H

@@ -10,123 +10,73 @@
 */
 #include "../Common.h"
 #include "lora_firmware.h"
-#include "lora_update.h"
 #include "../Util/crclib/crc16.h"
 
-#define LORA_FIRMWARE_CRC_CHECK_BUFFER_SIZE       2048
+#include <sys/stat.h>
 
-static uint32_t firmwareSize; //固件大小
-static uint16_t firmwarePkgs;  //固件包数
-static uint16_t crcValue;
-//设置固件大小
-void LORA_FirmwareSetSize(uint32_t size)
+/* Pin the same file for CRC and packet reads. A later rename must not splice
+ * bytes from another release into an ongoing node transfer. */
+static FILE *image;
+static uint32_t bytes;
+static uint16_t crc;
+
+void LORA_FirmwareClose(void)
 {
-  firmwareSize = size;
-  firmwarePkgs = firmwareSize / LORA_FIRMWARE_PACKET_BYTES + ((firmwareSize % LORA_FIRMWARE_PACKET_BYTES)?1:0);
-  DBG_IAP("######################## firmwarePkgs   %d ################\r\n",firmwarePkgs );
+    if (image) {
+        fclose(image);
+        image = NULL;
+    }
+    bytes = 0;
+    crc = 0;
 }
-//获取固件大小
-uint32_t LORA_FirmwareGetSize(void)
+
+bool LORA_FirmwareOpen(const char *path)
 {
-  return firmwareSize;
+    LORA_FirmwareClose();
+    image = path ? fopen(path, "rb") : NULL;
+    struct stat st;
+    if (!image || fstat(fileno(image), &st) || !S_ISREG(st.st_mode) ||
+        st.st_size <= 0 || st.st_size > UINT16_MAX * LORA_FIRMWARE_PACKET_BYTES) {
+        LORA_FirmwareClose();
+        return false;
+    }
+
+    bytes = (uint32_t)st.st_size;
+    crc = 0xffff;
+    uint8_t buffer[2048];
+    for (uint32_t left = bytes; left > 0;) {
+        size_t size = left < sizeof(buffer) ? left : sizeof(buffer);
+        if (fread(buffer, 1, size, image) != size) {
+            LORA_FirmwareClose();
+            return false;
+        }
+        crc = crc16_cyc_cal(crc, buffer, size);
+        left -= size;
+    }
+    return true;
 }
-//固件包数
+
+uint32_t LORA_FirmwareGetSize(void) { return bytes; }
+uint16_t LORA_FirmwareGetCRC(void) { return crc; }
+
 uint16_t LORA_FirmwareGetPkgNumber(void)
 {
-  return firmwarePkgs;
+    return (bytes + LORA_FIRMWARE_PACKET_BYTES - 1) / LORA_FIRMWARE_PACKET_BYTES;
 }
-//LORA固件擦除
-void LORA_FirmwareErase(void)
-{
-    DBG_IAP("Earse Node App\r\n");
-    system("rm -rf /tmp/*");
-}
-//读取对应lora固件包
-uint16_t LORA_FirmwareReadPkg(uint16_t pkg,uint8_t *buffer)
-{
-    uint16_t size;
 
-    if(firmwarePkgs < pkg) return 0;
-    else if(firmwarePkgs == pkg) size = firmwareSize % LORA_FIRMWARE_PACKET_BYTES;
-    else size = LORA_FIRMWARE_PACKET_BYTES;
-   
-    FILE* stream = NULL;
-    
-    uint8_t node_type  = LORA_UpdateGetNodeType();
-
-    switch (node_type) {
-        
-    case LORA_NODE_TYPE_ACT:
-        stream = fopen(OTA_TMP_ACT_FILE, "r");
-        break;
-    case LORA_NODE_TYPE_IRRI:
-        stream = fopen(OTA_TMP_IRRI_FILE, "r");
-        break;
-    case LORA_NODE_TYPE_DATA: 
-        stream = fopen(OTA_TMP_DATA_FILE, "r");
-        break;
+uint16_t LORA_FirmwareReadPkg(uint16_t pkg, uint8_t *buffer)
+{
+    if (!buffer || !image || !pkg || pkg > LORA_FirmwareGetPkgNumber()) {
+        return 0;
     }
-  
-    if (stream) {
-        
-
-        int ret = fseek(stream, --pkg * LORA_FIRMWARE_PACKET_BYTES, SEEK_SET);
-        
-        if (ret == 0) {
-           
-            fread(buffer, 1, size, stream);
-            
-        }
-		
-        fclose(stream);
+    uint32_t offset = (pkg - 1u) * LORA_FIRMWARE_PACKET_BYTES;
+    size_t size = bytes - offset;
+    if (size > LORA_FIRMWARE_PACKET_BYTES) {
+        size = LORA_FIRMWARE_PACKET_BYTES;
     }
-
-    return size;
-}
-//固件校验CRC
-void LORA_FirmwareCheckCRC(void)
-{
-  FILE* stream = NULL;
-  uint8_t buffer[LORA_FIRMWARE_CRC_CHECK_BUFFER_SIZE];
-  uint32_t count = 0;
-  crcValue = 0xFFFF;
-
-  uint8_t node_type = LORA_UpdateGetNodeType();
-  
-  switch (node_type) {
-
-  case LORA_NODE_TYPE_ACT:
-      stream = fopen(OTA_TMP_ACT_FILE, "r");
-      break;
-  case LORA_NODE_TYPE_IRRI:
-      stream = fopen(OTA_TMP_IRRI_FILE, "r");
-      break;
-  case LORA_NODE_TYPE_DATA:
-      stream = fopen(OTA_TMP_DATA_FILE, "r");
-      break;
-  }
-  
-  if (stream) {
-   
-      while (count < firmwareSize) {
-
-          uint16_t size = (firmwareSize - count >= LORA_FIRMWARE_CRC_CHECK_BUFFER_SIZE) ? LORA_FIRMWARE_CRC_CHECK_BUFFER_SIZE : firmwareSize - count;
-      
-          int ret = fseek(stream, count, SEEK_SET);
-
-          if (ret == 0) {
-
-              fread(buffer, 1, size, stream);
-
-          }
-          crcValue = crc16_cyc_cal(crcValue, buffer, size);
-          count += size;
-      }
-
-      fclose(stream);
-  }
-}
-uint16_t LORA_FirmwareGetCRC(void)
-{
-  return crcValue;
+    if (fseek(image, offset, SEEK_SET) || fread(buffer, 1, size, image) != size) {
+        return 0;
+    }
+    memset(buffer + size, 0, LORA_FIRMWARE_PACKET_BYTES - size);
+    return (uint16_t)size;
 }

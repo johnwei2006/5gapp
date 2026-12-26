@@ -264,7 +264,7 @@ _xtag json_item_t *json_number_item_create(const char *name, const char *number)
 _xtag json_item_t *json_int32_item_create(const char *name, jint32_t value)
 {
     char buf[20] = {0};
-    sprintf(buf, "%d", value);
+    snprintf(buf, sizeof(buf), "%d", value);
 
     json_item_t *item = json_item_create(JSON_NUMBER, name);
     json_number_item_set_value(item, buf);
@@ -498,11 +498,6 @@ end:
         free(subvalue);
     }
     json_item_destroy(item);
-
-    //
-    char log_buf[1024] = {0};
-    memcpy(log_buf, text + *pos, 30);
-    J_LOG("pos:%d format error, context:\n%s", *pos, log_buf);
 
     return J_NULL;
 }

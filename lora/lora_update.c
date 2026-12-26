@@ -159,7 +159,7 @@ lora_node_t LORA_UpdateSetFirstNode(void)
     nowNode->nowPkt = 1;
     nowNode->state = LORA_NODE_UPDATE_STATE_READY;
   
-    NetOTANodeTimerReload();
+
     
     updateSendEvent = LORA_UPDATE_EVENT_HAPPENED; //立即释放一次
   } 
@@ -197,7 +197,6 @@ uint8_t LORA_UpdateCreatPushPkt(uint8_t *buffer)
 {
   uint16_t cnt = 0;
 
-  uint16_t tatol = LORA_FirmwareGetPkgNumber();
   uint32_t bytes;
   uint8_t *pMlen,*pFlen;
   if(nowNode == NULL)
@@ -271,7 +270,7 @@ uint8_t LORA_UpdateCreatPushPkt(uint8_t *buffer)
   //DATA
   if(nowNode->nowPkt != 0)
   {
-    bytes = LORA_FirmwareReadPkg(nowNode->nowPkt,&buffer[cnt]);
+    if (!LORA_FirmwareReadPkg(nowNode->nowPkt, &buffer[cnt])) return 0;
     cnt += 128;               //固定128字节
     //*pFlen = 11 + bytes + 1;
     *pFlen = 11 + 128 + 1;
@@ -298,16 +297,9 @@ int LORA_UpdateResp(uint8_t *buffer,uint8_t length)
   uint8_t crc;
   
   int state;
-  if(buffer[0] != 0x50) //MHDR
-  {
-
-  // DBG_NODE("WARNNING:cmd head error %x\r\n", buffer[0]);
-    return -1;
-  }
-  if(length < 20) //回复包长度不能少于20
-  {
-     DBG_NODE("WARNNING:length error %u\r\n",length);
-    return -1;
+  if (!buffer || length < 30 || buffer[0] != 0x50 || !nowNode ||
+      memcmp(&buffer[2], nowNode->nodeID, 4) != 0) {
+      return -1;
   }
   //CS
   crc = crc8_cyc_cal(0,buffer, length - 1);
@@ -322,31 +314,12 @@ int LORA_UpdateResp(uint8_t *buffer,uint8_t length)
     return -1;
   }
 
-  if (!nowNode) {
-    
-      return -1;
-  }
-    
-   int rc = memcmp(&buffer[2], nowNode->nodeID, 4);
-
-    if (rc != 0) {
-
-        DBG_NODE("WARNNING: other node id %08X\r\n", *(uint32_t*)&buffer[2]);
-    }
-#if 0
-  if(*(uint32_t *)&buffer[2] != *(uint32_t *)(nowNode->nodeID))//NODEID
-  {
-    DBG_NODE("WARNNING: other node id %08X\r\n",*(uint32_t *)&buffer[2]);
-    return -1;
-  }
-
-#endif
   if(buffer[18] != F_CMD_UPDATE_RESP)//FCMD
   {
     DBG_NODE("WARNNING:Fcmd error %02X\r\n",buffer[14]);
     return -1;
   }
-  if(buffer[19] != length - 21 && buffer[19] != 9)     //FLen = Payload length
+  if(buffer[19] != length - 21 || buffer[19] < 9)     //FLen = Payload length
   {
     DBG_NODE(" WARNNING: FLen error %02X\r\n",buffer[20]);
     return -1;

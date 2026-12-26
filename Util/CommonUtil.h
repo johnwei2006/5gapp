@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <time.h>
+struct timeval;
 #include "../userOptions.h"
 
 uint16_t CUSHexToChar(uint8_t ch);
@@ -14,7 +15,6 @@ char *CUStringDup(const char *str);
 uint64_t CUTickMS(void);
 uint64_t CUGetUtcToCurMs(void);
 void CUSleepMS(int ms);
-uint32_t CUGetFileSize(const char* filename);
 const char* doubleToStr(double d);
 char* get_local_time(char* time_str, int len, struct timeval* tv);
 #if EN_MEMERY_DEBUG > 0

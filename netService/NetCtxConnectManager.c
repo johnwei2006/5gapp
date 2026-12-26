@@ -19,77 +19,55 @@
 #include "NetCtxJsonHandler.h"
 #include "NetCtxConnectManager.h"
 
-#define     CLIENT_STATUS_ONLINE    1
-#define     CLIENT_STATUS_OUTLINE   0
-
 static MQTTAsync_willOptions s_tMqttWillops = MQTTAsync_willOptions_initializer;
 
 static void GetTimeFormatStr(char * buf, uint32_t len)
 {
     time_t raw_time;
-    struct tm *info_t;
+    struct tm info_t;
 
     ntp_service(NULL);
 
     time(&raw_time);
-    info_t = localtime(&raw_time);
-    strftime(buf, len, "%Y-%m-%d %H:%M:%S", info_t);
+    localtime_r(&raw_time, &info_t);
+    strftime(buf, len, "%Y-%m-%d %H:%M:%S", &info_t);
 }
 
-static void ctxOnlineMessage(netCtx_t* ctx)
+static void add_modem_id(json_item_t *json, const char *key, const char *path)
 {
-	char buf[128] = {0};
-	uint8_t ver[16] = {'\0'};
-	FILE *fp;
-	uint32_t freqgroup;
+    char value[128];
+    FILE *fp = fopen(path, "r");
+    if (!fp) {
+        return;
+    }
+    if (fgets(value, sizeof(value), fp)) {
+        value[strcspn(value, "\r\n")] = '\0';
+        if (*value) {
+            json_item_add_subitem(json, J_CREATE_S(key, value));
+        }
+    }
+    fclose(fp);
+}
 
-	srand((uint32_t)time(NULL) * 10);
-	snprintf(buf, sizeof(buf), "%d", rand());
-
-	json_item_t* json = json_item_create(JSON_OBJECT, NULL);
-	json_object_item_add_subitem(json, J_CREATE_S(T_CMD, T_WILL));
-	json_object_item_add_subitem(json, J_CREATE_S(T_MID, buf));
-
-	memset(buf, 0, sizeof(buf));
-	GetTimeFormatStr(buf, sizeof(buf));
-	json_object_item_add_subitem(json, J_CREATE_S("time", buf));
-
-	fp = fopen("./f03xx/imei", "r");
-	if (fp) {
-		memset(buf, 0, sizeof(buf));
-
-		fread(buf, 1, sizeof(buf), fp);
-		json_object_item_add_subitem(json, J_CREATE_S("imei", buf));
-		fclose(fp);
-	}
-
-	fp = fopen("./f03xx/iccid", "r");
-	if (fp) {
-		memset(buf, 0, sizeof(buf));
-
-		fread(buf, 1, sizeof(buf), fp);
-		json_object_item_add_subitem(json, J_CREATE_S("iccid", buf));
-		fclose(fp);
-	}
-
-	json_object_item_add_subitem(json, J_CREATE_S("kbp_v", "0.0.0.1"));
-
-	freqgroup = ConfigGetInfoFreqGroup();
-	json_object_item_add_subitem(json, J_CREATE_I("freqgroup", freqgroup));
-
-	fp = fopen("VERSION", "r");
-	if (fp) {
-		memset(buf, 0, sizeof(buf));
-
-		fread(buf, 1, 100, fp);
-		int ret = sscanf(buf, "%s", ver);
-		json_object_item_add_subitem(json, J_CREATE_S("version", ver));
-		fclose(fp);
-	}
-
-	json_object_item_add_subitem(json, J_CREATE_S("status", "connect"));
-
-	NetCtxJHSendJson(ctx, json, GW_ONLINE_MSG, 1, 2,true);
+static json_item_t *status_frame(const char *status)
+{
+    const ConfigInfo_t *config = ConfigGetInfo();
+    char buf[128] = {0};
+    snprintf(buf, sizeof(buf), "%d", rand());
+    json_item_t *json = json_item_create(JSON_OBJECT, NULL);
+    json_item_add_subitem(json, J_CREATE_S(T_CMD, T_WILL));
+    json_item_add_subitem(json, J_CREATE_S(T_MID, buf));
+    GetTimeFormatStr(buf, sizeof(buf));
+    json_item_add_subitem(json, J_CREATE_S("time", buf));
+    add_modem_id(json, "imei", "./f03xx/imei");
+    add_modem_id(json, "iccid", "./f03xx/iccid");
+    json_item_add_subitem(json, J_CREATE_S("kbp_v", "0.0.0.1"));
+    json_item_add_subitem(json, J_CREATE_I("freqgroup", config->freqgroup));
+    if (config->version[0]) {
+        json_item_add_subitem(json, J_CREATE_S("version", config->version));
+    }
+    json_item_add_subitem(json, J_CREATE_S("status", status));
+    return json;
 }
 
 static void onConnect(void* context, MQTTAsync_successData* response) {
@@ -99,8 +77,7 @@ static void onConnect(void* context, MQTTAsync_successData* response) {
 #endif
 	netCtx_t* ctx = (netCtx_t*)context;
 
-	ctx->pri->connStatus = NETDEF_SERVER_STATUS_ONLINE;
-	ctx->pri->reconnCount = 0;
+
 	/*mqtt topic subscription*/
 	NetCtxPriSubRespDownLink(context);
 	NetCtxPriSubOptDownlink(context);
@@ -110,150 +87,74 @@ static void onConnect(void* context, MQTTAsync_successData* response) {
 	NetCtxPriSubRebootNotify(context);
 	NetCtxPriSubHeartbeatNotify(context);
 	/* Send MQTT online message */
-	ctxOnlineMessage(context);
+	NetCtxJHSendJson(ctx, status_frame("connect"), GW_ONLINE_MSG, 1, 2, true);
+    pthread_mutex_lock(&ctx->pri->connectionLock);
+    ctx->pri->connStatus = NETDEF_SERVER_STATUS_ONLINE;
+    ctx->pri->reconnCount = 0;
+    pthread_mutex_unlock(&ctx->pri->connectionLock);
 }
 
-static void ctxConnlost(void* context, char* cause)
+static void set_offline(netCtx_t *ctx, NetDef_ServerStatus_t status)
 {
-	int rc;
-#if GW_NETCTX_ENABLE_LOG > 0
-	CULog("WARN: ctxConnlost Fail !!!.\n");
-#endif
-	netCtx_t *ctx = (netCtx_t*)context;
-
-	ctx->pri->lastServerStatusTime = CUGetUtcToCurMs();
-
-#if GW_NETCTX_ENABLE_LOG > 0
-	CULog("lastServerStatusTime %lld\n", ctx->pri->lastServerStatusTime);
-#endif
-	ctx->pri->connStatus = NETDEF_SERVER_STATUS_OUTLINE;
+    pthread_mutex_lock(&ctx->pri->connectionLock);
+    ctx->pri->connStatus = status;
+    ctx->pri->lastServerStatusTime = CUGetUtcToCurMs();
+    pthread_mutex_unlock(&ctx->pri->connectionLock);
 }
 
-static void ctxOnConnectFailure(void* context, MQTTAsync_failureData* response)
+static void ctxConnlost(void *context, char *cause)
 {
-#if GW_NETCTX_ENABLE_LOG > 0
-	CULog("WARN: ConnectFailure, rc %d\n", response ? response->code : 0);
-#endif
-	netCtx_t * ctx = (netCtx_t*)context;
-
-	ctx->pri->connStatus = NETDEF_SERVER_STATUS_CS_UNCONNECTE;
+    (void)cause;
+    set_offline(context, NETDEF_SERVER_STATUS_OUTLINE);
 }
 
-static void ctxDisconnect(void* context, MQTTAsync_successData* response) {
-
-	CULog("WARN: mqtt client ctxDisconnect !!!");
-
-	netCtx_t* ctx = NULL;
-	ctx = (netCtx_t*)context;
-	if (!ctx) {
-
-#ifndef __WIN__
-		system("reboot");
-#endif
-	}
-
-	ctx->pri->connStatus = NETDEF_SERVER_STATUS_CS_UNCONNECTE;
+static void ctxOnConnectFailure(void *context, MQTTAsync_failureData *response)
+{
+    CULog("MQTT connect failure: %d", response ? response->code : 0);
+    set_offline(context, NETDEF_SERVER_STATUS_CS_UNCONNECTE);
 }
 
+static void ctxDisconnect(void *context, MQTTAsync_successData *response)
+{
+    (void)response;
+    set_offline(context, NETDEF_SERVER_STATUS_CS_UNCONNECTE);
+}
 
 static int ctxMsgReceive(void* context, char* topicName, int topicLen, MQTTAsync_message* message)
 {   
-	int ret = -1;
-
-//	CULog("payload : %s", (char *)message->payload);
-
-	if (message->payloadlen > 0) {
-
-		NetCtxJHhandeJsonText(context, topicName, message->payloadlen, message->payload);
-	}
-
-	MQTTAsync_freeMessage(&message);
-	MQTTAsync_free(topicName);
-
-	return ret;
+    /* MQTT payloads are counted bytes, not C strings. */
+    if (topicName && (topicLen == 0 || (size_t)topicLen == strlen(topicName)) &&
+        message->payloadlen > 0) {
+        NetCtxJHhandeJsonText(context, topicName, message->payloadlen, message->payload);
+    }
+    MQTTAsync_freeMessage(&message);
+    MQTTAsync_free(topicName);
+    return 1;
 }
 
-static char* ctxAssembleWillFrame(void)
+static char *ctxAssembleWillFrame(void)
 {
-	char buf[128] = {0};
-	uint8_t ver[16] = {'\0'};
-	FILE *fp;
-	uint32_t freqgroup;
-
-	srand((uint32_t)time(NULL) * 10);  
-	snprintf(buf, sizeof(buf), "%d", rand());
-
-	json_item_t* json = json_item_create(JSON_OBJECT, NULL);
-	json_object_item_add_subitem(json, J_CREATE_S(T_CMD, T_WILL));
-	json_object_item_add_subitem(json, J_CREATE_S(T_MID, buf));
-
-	memset(buf, 0, sizeof(buf));
-	GetTimeFormatStr(buf, sizeof(buf));
-	json_object_item_add_subitem(json, J_CREATE_S("time", buf));
-
-	fp = fopen("./f03xx/imei", "r");
-	if (fp) {
-		memset(buf, 0, sizeof(buf));
-
-		fread(buf, 1, sizeof(buf), fp);
-		json_object_item_add_subitem(json, J_CREATE_S("imei", buf));
-		fclose(fp);
-	}
-
-	fp = fopen("./f03xx/iccid", "r");
-	if (fp) {
-		memset(buf, 0, sizeof(buf));
-
-		fread(buf, 1, sizeof(buf), fp);
-		json_object_item_add_subitem(json, J_CREATE_S("iccid", buf));
-		fclose(fp);
-	}
-
-	json_object_item_add_subitem(json, J_CREATE_S("kbp_v", "0.0.0.1"));
-
-	freqgroup = ConfigGetInfoFreqGroup();
-	json_object_item_add_subitem(json, J_CREATE_I("freqgroup", freqgroup));
-
-	fp = fopen("VERSION", "r");
-	if (fp) {
-		memset(buf, 0, sizeof(buf));
-
-		fread(buf, 1, 100, fp);
-		int ret = sscanf(buf, "%s", ver);
-		json_object_item_add_subitem(json, J_CREATE_S("version", ver));
-		fclose(fp);
-	}
-
-	json_object_item_add_subitem(json, J_CREATE_S("status", "disconnect"));
-
-	uint16_t textlen = (uint16_t)json_item_eval_parse_text_len(json);
-	char* text = malloc(sizeof(uint8_t) * textlen + 1);
-	if (text) {
-		json_item_parse_to_text(json, text);
-	} else {
-#ifndef __WIN__
-		system("reboot");
-#endif
-	}
-
-	json_item_destroy(json);
-
-	return text;
+    json_item_t *json = status_frame("disconnect");
+    char *text = malloc((size_t)json_item_eval_parse_text_len(json) + 1);
+    if (!text) {
+        LOGERR("Cannot allocate MQTT will frame");
+        exit(EXIT_FAILURE);
+    }
+    json_item_parse_to_text(json, text);
+    json_item_destroy(json);
+    return text;
 }
 
-bool NetCtxServiceIsOnline(void* context)
+bool NetCtxServiceIsOnline(void *context)
 {
-	netCtx_t* ctx = NULL;
-
-	ctx = (netCtx_t*)context;
-	if (ctx) {
-		if (ctx->pri->connStatus == NETDEF_SERVER_STATUS_ONLINE) {
-
-			return CLIENT_STATUS_ONLINE;
-		}
-	}
-
-	return CLIENT_STATUS_OUTLINE;
+    netCtx_t *ctx = context;
+    if (!ctx || !ctx->pri) {
+        return false;
+    }
+    pthread_mutex_lock(&ctx->pri->connectionLock);
+    bool online = ctx->pri->connStatus == NETDEF_SERVER_STATUS_ONLINE;
+    pthread_mutex_unlock(&ctx->pri->connectionLock);
+    return online;
 }
 
 void NetCtxConnectionManagerStart(netCtx_t* ctx)
@@ -310,6 +211,7 @@ void NetCtxConnectionManagerDisconnect(netCtx_t* ctx) {
 
 	if (ctx && ctx->pri) {
 	
+		ctx->pri->MqttItem_t.disc_opts.context = ctx;
 		ctx->pri->MqttItem_t.disc_opts.onSuccess = ctxDisconnect;
 
 		ret = MQTTAsync_disconnect(ctx->pri->MqttItem_t.Client, &ctx->pri->MqttItem_t.disc_opts);

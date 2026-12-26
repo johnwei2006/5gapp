@@ -13,233 +13,90 @@
 #include "sqlite/sqlite3.h"
 #include "CoreService.h"
 
-#define CREATE_UP_PACKETS_TABLE "create table up_packets(uid varchar(128), msg varchar(4000), up int, ts int8)"
-#define CREATE_UNUP_PACKETS_TABLE "create table unup_packets(uid varchar(128), msg varchar(4000), up int, ts int8)"
+#define HISTORY_FILE "lora.db"
+#define REPLAY_PERIOD_MS 10000
 
-#define SQLITE_FILE "lora.db"
+/* The scheduler is the only owner. Never recreate a database just because
+ * a legacy sidecar is missing. Both tables retain the deployed schema. */
+static sqlite3 *db;
 
-#define CHECK_UNUP_SPAN  10000
-#define CHECK_CLEAR_SPAN 10000
-#define LIMIT_RECORD_NB  100
-
-static sqlite3* s_sql_db;
-
-static int getDBVer(const char *dbName)
+static bool execute(const char *sql)
 {
-    char verFileName[100];
-    snprintf(verFileName, sizeof(verFileName),"%s.VERSION", dbName);
-    FILE *fp = fopen(verFileName, "r");
-    if(fp == NULL)
-    {
-        return 0; //no db
+    if (sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK) {
+        return true;
     }
-  
-    int ver = 0;
-    char buf[30];
-    int n = fread(buf, 1, sizeof(buf), fp);
-
-    if(n)
-    {
-        buf[n] = '\0';
-        ver = atoi(buf);
-    }
-
-    fclose(fp);
-
-    return ver;
+    fprintf(stderr, "History: %s\n", sqlite3_errmsg(db));
+    return false;
 }
 
-static void setDBVer(const char *dbName, int ver)
+static bool record(const char *sql, const char *uid, const char *msg)
 {
-    char verFileName[100];
-    sprintf(verFileName, "%s.VERSION", dbName);
-    FILE *fp = fopen(verFileName, "w");
-    fprintf(fp, "%d", ver);
-    fclose(fp);
-}
-
-static int execsql(sqlite3 *db, const char *sql)
-{
-    char *err = NULL;
-  
-    int ret = sqlite3_exec(db, sql, NULL, NULL, &err);
-    if(ret != 0)
-    {
-        LOGERR("execsql %s fail, err=%s", sql, err);
+    sqlite3_stmt *stmt = NULL;
+    bool ok = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK &&
+              sqlite3_bind_text(stmt, 1, uid, -1, SQLITE_STATIC) == SQLITE_OK &&
+              sqlite3_bind_text(stmt, 2, msg, -1, SQLITE_STATIC) == SQLITE_OK &&
+              sqlite3_step(stmt) == SQLITE_DONE && sqlite3_changes(db) == 1;
+    if (!ok) {
+        fprintf(stderr, "History record not updated: %s\n", sqlite3_errmsg(db));
     }
-    return ret;
+    sqlite3_finalize(stmt);
+    return ok;
 }
 
-static sqlite3* initDB(const char* dbName)
+bool DBServiceInsertUpRecord(const char *uid, const char *msg)
 {
-    sqlite3* db = NULL;
+    return record("INSERT INTO unup_packets(uid,msg,up,ts) "
+                  "VALUES(?1,?2,0,strftime('%s','now'))", uid, msg);
+}
 
-    int dbVer = getDBVer(dbName);
-    if (dbVer == 0) //´´½¨
-    {
-        remove(dbName);
-        int ret = sqlite3_open(dbName, &db);
-        if (ret != 0)
-        {
-            LOGERR("open db %s fail.", dbName);
-            goto err;
-        }
-
-        ret = execsql(db, CREATE_UP_PACKETS_TABLE);
-        if (ret != 0)
-        {
-            goto erropen;
-        }
-
-        ret = execsql(db, CREATE_UNUP_PACKETS_TABLE);
-        if (ret != 0)
-        {
-            goto erropen;
-        }
-
-        setDBVer(dbName, 1);
+bool DBServiceUpdateUpRecord(const char *uid, const char *msg)
+{
+    if (!execute("BEGIN IMMEDIATE")) {
+        return false;
     }
-    else
-    {
-        sqlite3_open(dbName, &db);
+    if (record("DELETE FROM unup_packets WHERE rowid = (SELECT rowid FROM unup_packets "
+               "WHERE uid=?1 AND msg=?2 ORDER BY rowid LIMIT 1)", uid, msg) &&
+        record("INSERT INTO up_packets(uid,msg,up,ts) VALUES(?1,?2,0,strftime('%s','now'))",
+               uid, msg) && execute("COMMIT")) {
+        return true;
     }
-
-    return db;
-
-erropen:
-    sqlite3_close(db);
-err:
-    return NULL;
+    execute("ROLLBACK");
+    return false;
 }
 
-static int clearQueryCb(void* arg, int cnt, char** values, char** cols)
+static void replay(void *unused)
 {
-    int recordN = atoi(values[0]);
+    (void)unused;
+    execute("DELETE FROM up_packets WHERE rowid IN "
+            "(SELECT rowid FROM up_packets ORDER BY ts DESC,rowid DESC LIMIT -1 OFFSET 100)");
 
-    if (recordN > LIMIT_RECORD_NB)
-    {
-        execsql(s_sql_db, "delete from up_packets where uid in(select uid from up_packets order by ts asc limit 100)");
-    }
-
-    return 0;
-}
-
-
-static void checkNeedClear()
-{
-    static uint64_t lastCheckTime;
-
-    if(CUTickMS() - lastCheckTime < CHECK_CLEAR_SPAN)
-    {
-        return;
-    }
-
-    lastCheckTime = CUTickMS();
-
-    char sql[1024];
-
-    sprintf(sql, "select count(*) from up_packets");
-
-    char *err = "";
-    int ret = sqlite3_exec(s_sql_db, sql, clearQueryCb, NULL, &err);
-    if(ret != 0)
-    {
-        LOGERR("query fail, err=%s", err);
-    }
-}
-
-void DBServiceUpdateUpRecord(const char *uid, const char *msg)
-{
-    char sql[1024];
-    sprintf(sql, "delete from unup_packets where uid = '%s'", uid);
-    execsql(s_sql_db, sql);
-
-    sprintf(sql, "insert into up_packets(uid,msg,up,ts) values('%s','%s',%d,%u)", uid, msg, 0, (uint32_t)time(NULL));
-    execsql(s_sql_db, sql);
-}
-
-void DBServiceInsertUpRecord(const char *uid, const char *msg)
-{
-    char sql[1024];
- 
-    sprintf(sql, "insert into unup_packets(uid,msg,up,ts) values('%s','%s',%d,%u)", uid, msg, 0, (uint32_t)time(NULL));
-    execsql(s_sql_db, sql);
-}
-
-static int queryCb(void* arg, int cnt, char**values, char**cols)  
-{
-    int i;
-    char *uid = NULL;
-    char *msg = NULL;
-    //cnt = 4 
-  
-    for(i = 0; i < cnt; i++)
-    {
-        if(strcmp(cols[i], "uid") == 0)
-        {
-            uid = values[i];
-        }
-
-        if(strcmp(cols[i], "msg") == 0)
-        {
-            msg = values[i];
+    sqlite3_stmt *stmt = NULL;
+    int rc = sqlite3_prepare_v2(db, "SELECT uid,msg FROM unup_packets ORDER BY ts,rowid LIMIT 100",
+                                -1, &stmt, NULL);
+    if (rc == SQLITE_OK) {
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+            CSInsertUnupPacket((const char *)sqlite3_column_text(stmt, 0),
+                               (const char *)sqlite3_column_text(stmt, 1));
         }
     }
-
-    if(uid && msg)
-    {
-        CSInsertUnupPacket(uid, msg);
+    if (rc != SQLITE_DONE) {
+        fprintf(stderr, "History replay: %s\n", sqlite3_errmsg(db));
     }
-    return 0;
-}
-
-static void checkUnupPackets(void)
-{
-    static uint64_t lastCheckTime;
-
-    if(CUTickMS() - lastCheckTime < CHECK_UNUP_SPAN)
-    {
-        return;
-    }
-
-    lastCheckTime = CUTickMS();
-
-    LOG("check unup packets");
-
-    char sql[1024];
-  
-    sprintf(sql, "select * from unup_packets order by ts asc limit 100");
-    
-    char *err = "";
-    
-    int ret = sqlite3_exec(s_sql_db, sql, queryCb, NULL, &err);
-
-    if(ret != 0)
-    {
-        LOGERR("query fail, err=%s", err);
-    }
-}
-
-static void dbTaskHandle(void *task)
-{
-    checkNeedClear();
-    checkUnupPackets();
+    sqlite3_finalize(stmt);
 }
 
 void DBServiceInit(void)
 {
-    s_sql_db = initDB(SQLITE_FILE);
-
-    CUTask_t *task = CUTaskCreate(dbTaskHandle, 1000, 1,NULL, CU_PRIORITYLOW);
-    
-    if (task == NULL) {
-       
-        LOGERR("dbTaskHandle create failed.");
+    if (sqlite3_open(HISTORY_FILE, &db) != SQLITE_OK ||
+        !execute("CREATE TABLE IF NOT EXISTS up_packets(uid varchar(128),msg varchar(4000),up int,ts int8);"
+                 "CREATE TABLE IF NOT EXISTS unup_packets(uid varchar(128),msg varchar(4000),up int,ts int8)")) {
+        fprintf(stderr, "Cannot initialize %s: %s\n", HISTORY_FILE, sqlite3_errmsg(db));
         exit(EXIT_FAILURE);
-
-    } else {
-        CUTaskSchdule(task);
     }
+    CUTask_t *task = CUTaskCreate(replay, REPLAY_PERIOD_MS, 1, NULL, CU_PRIORITYLOW);
+    if (!task) {
+        fprintf(stderr, "Cannot create history task\n");
+        exit(EXIT_FAILURE);
+    }
+    CUTaskSchdule(task);
 }
-
-/************************ (C) COPYRIGHT 2021 SHANDONG KEBAI.LTD *******************END OF FILE******/

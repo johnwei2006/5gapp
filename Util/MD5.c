@@ -111,7 +111,7 @@ static void MD5Decode(unsigned int *output,unsigned char *input,unsigned int len
         output[i] = (input[j]) |
         (input[j+1] << 8) |
         (input[j+2] << 16) |
-        (input[j+3] << 24);
+        ((unsigned int)input[j+3] << 24);
         i++;
         j+=4;
     }
@@ -208,7 +208,7 @@ void md5ToText(char *textBuf, const uint8_t *md5)
     int i = 0;
     for (i = 0; i < 16; i++)
     {
-        sprintf(tmp, "%02x", md5[i]);
+        snprintf(tmp, sizeof(tmp), "%02x", md5[i]);
         strcat(textBuf, tmp);
     }
 }
@@ -218,7 +218,7 @@ int caculateFileMD5(const char *fileName, char *md5Text)
     FILE *fp = fopen(fileName, "rb");
     if (fp)
     {
-        char buf[1024];
+        unsigned char buf[1024];
         MD5_CTX md5Ctx;
         SysMD5Init(&md5Ctx);
         int n = 0;
@@ -237,9 +237,8 @@ int caculateFileMD5(const char *fileName, char *md5Text)
 
         SysMD5Final(&md5Ctx, md5);
         md5ToText(md5Text, md5);
-        fclose(fp);
-
-        return 0;
+        int failed = ferror(fp);
+        return fclose(fp) == 0 && !failed ? 0 : -1;
     }
 
     return -1;
