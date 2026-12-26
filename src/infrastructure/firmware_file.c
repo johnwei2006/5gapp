@@ -1,13 +1,13 @@
-#include "OtaFile.h"
-#include "../Util/MD5.h"
-#include "NetCtxUserOption.h"
+#include "src/infrastructure/firmware_file.h"
+#include "Util/MD5.h"
+#include "src/infrastructure/network_options.h"
 #include "src/interface/firmware_request.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-const char *OtaPath(unsigned type)
+const char *firmware_file_path(unsigned type)
 {
     switch (type) {
     case OTA_TYPE_GW_APP: return OTA_TMP_FILE;
@@ -18,7 +18,7 @@ const char *OtaPath(unsigned type)
     }
 }
 
-int OtaStore(const char *path, const void *bytes, size_t size, const char *expected)
+int firmware_file_store(const char *path, const void *bytes, size_t size, const char *expected)
 {
     if (!path || !bytes || !size || !expected || strlen(expected) != 32) {
         return -1;

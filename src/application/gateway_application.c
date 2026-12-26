@@ -15,8 +15,8 @@
 #include "gateway_application.h"
 #include "platform_session.h"
 #include "Common.h"
-#include "MonitoSoftService.h"
-#include "netService/NetNtpService.h"
+#include "src/infrastructure/gateway_watchdog.h"
+#include "src/infrastructure/ntp_service.h"
 #include "src/transport/lora_forwarder_adapter.h"
 #include "src/service/firmware_upgrade_service.h"
 #include "src/service/gateway_health_service.h"
@@ -46,7 +46,7 @@ static void gateway_application_poll(void *unused)
         ++sent;
     }
     gateway_health_poll(now, online, sent, platform_session_confirmed());
-    MSFeedSoftWtdInform(observer);
+    gateway_watchdog_feed(observer);
 }
 
 bool gateway_application_start(void)
@@ -57,10 +57,10 @@ bool gateway_application_start(void)
     }
 #endif
     lora_forwarder_register(receive_radio, firmware_upgrade_receive_reply);
-    if (!NetNtpServiceInitialize(NULL) || !firmware_upgrade_initialize(platform_session_report)) {
+    if (!ntp_service_initialize() || !firmware_upgrade_initialize(platform_session_report)) {
         return false;
     }
-    observer = MSServiceRegister("cs_taskObserver", THREAD_MAX_COUNT);
+    observer = gateway_watchdog_register("cs_taskObserver", THREAD_MAX_COUNT);
     CUTask_t *task = CUTaskCreate(gateway_application_poll, 0, 1, NULL, CU_PRIORITYLOW);
     if (!task || !observer || !platform_session_start()) {
         return false;

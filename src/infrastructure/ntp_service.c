@@ -9,7 +9,7 @@
  */
 
 #include "Common.h"
-#include "NetNtpService.h"
+#include "src/infrastructure/ntp_service.h"
 #if __WIN__
 #include <winsock2.h>
 #include <WS2tcpip.h>
@@ -31,7 +31,7 @@
 //#define     NTP_SERVER_IP         "192.168.244.1"
 #define     NTP_SERVER_IP        "ntp.aliyun.com"
 #define     NTP_PORT_STRING        "123"
-#define     NTP_NTPV1              "NTP/V1"  
+#define     NTP_NTPV1              "NTP/V1"
 #define     NTP_NTPV2              "NTP/V2"
 #define     NTP_NTPV3              "NTP/V3"
 #define     NTP_NTPV4              "NTP/V4"
@@ -42,7 +42,7 @@
 #define     VN           3
 #define     MODE         3
 #define     STRATUM      0
-#define     POLL         4 
+#define     POLL         4
 #define     PREC        -6
 #define     JAN_1970    0x83aa7e80  /* 1900Äê¡«1970 Sec */
 
@@ -92,7 +92,7 @@ static int construct_packet(char* packet)
     {
         memset(packet, 0, NTP_PCK_LEN);
         port = NTP_PORT;
-       
+
         version = s_protocol[6] - 0x30;
         tmp_wrd = htonl((LI << 30) | (version << 27)
 
@@ -136,7 +136,7 @@ static int set_local_time(struct ntp_packet* pnew_time_packet)
 
 #if __WIN__
 
-#else 
+#else
     time_out = get_local_time(time_str, sizeof(time_str) - 1, &tv);
 #if GW_NET_ENABLE_LOG > 1
     CULog("ntp sync localtime %s", time_out);
@@ -147,7 +147,7 @@ static int set_local_time(struct ntp_packet* pnew_time_packet)
 }
 
 static int get_ntp_time(int sockfd, struct addrinfo* addr, struct ntp_packet* ret_time) {
-   
+
     fd_set pending_data;
 
     struct timeval block_time;
@@ -200,7 +200,7 @@ static int get_ntp_time(int sockfd, struct addrinfo* addr, struct ntp_packet* re
         {
             return 0;
         }
-  
+
         ret_time->leap_ver_mode = ntohl(data[0]);
         ret_time->startum = ntohl(data[1]);
         ret_time->poll = ntohl(data[2]);
@@ -225,13 +225,14 @@ static int get_ntp_time(int sockfd, struct addrinfo* addr, struct ntp_packet* re
 
 static void ntp_socket_closed(void) {
 
-    if (s_sockfd > 0) {
-
+    if (s_addrinfo) {
         freeaddrinfo(s_addrinfo);
         s_addrinfo = NULL;
+    }
+    if (s_sockfd >= 0) {
 #ifdef __WIN__
         closesocket(s_sockfd);
-#else 
+#else
 
         close(s_sockfd);
 #endif
@@ -254,18 +255,16 @@ static void ntp_socket_create(void) {
 
     rc = getaddrinfo(NTP_SERVER_IP, NTP_PORT_STRING, &hints, &s_addrinfo);
 
-    if (rc == -1)
-    {
-        LOGERR("Ntp getaddrinfo fail!!!");;
-        freeaddrinfo(s_addrinfo);
+    if (rc != 0) {
+        LOGERR("NTP lookup failed: %d", rc);
         s_addrinfo = NULL;
         return;
     }
 
     if (s_addrinfo) {
-    
+
         s_sockfd = socket(s_addrinfo->ai_family, s_addrinfo->ai_socktype, s_addrinfo->ai_protocol);
-        
+
         if (s_sockfd < 0)
         {
 
@@ -274,65 +273,47 @@ static void ntp_socket_create(void) {
             ntp_socket_closed();
         }
     }
- 
+
     return;
 
 }
 
-void ntp_service(void *ctx) {
-
-    /* TODO: checking if arg is NULL */
-
-#if GW_NET_ENABLE_LOG > 0
-    CULog("ntp sync begin.");
-#endif
-
-    struct ntp_packet new_time_packet;
-
-     ntp_socket_create();
-     
-     if (s_sockfd >= 0 && s_addrinfo != NULL) {
-          
-         int rc = get_ntp_time(s_sockfd, s_addrinfo, &new_time_packet);
-
-         if (rc) {
-            
-             if (!set_local_time(&new_time_packet))
-             {
-#if GW_NET_ENABLE_LOG > 0                 
-                 CULog("ntp sync success!\n");
-#endif 
-             }
-         }
-
-
-         ntp_socket_closed();
-     }
-
-}
-
-bool NetNtpServiceInitialize(void *ctx) {
-	
-    int ret = -1;
-#ifdef __WIN__
-    WSADATA ws;
-    ret = WSAStartup(MAKEWORD(2, 2), &ws);
-#endif
-    
-    CUTask_t* task = CUTaskCreate(ntp_service, NTP_SYNC_DEFAULT_CYCLE, 1, NULL,CU_PRIORITYLOW);
-    if (task == NULL) {
-        perror("ntp_service");
-        goto out_err;
+static void synchronize_clock(void)
+{
+    struct ntp_packet packet;
+    ntp_socket_create();
+    if (s_sockfd >= 0 && s_addrinfo && get_ntp_time(s_sockfd, s_addrinfo, &packet)) {
+        if (set_local_time(&packet)) {
+            LOGERR("NTP clock update failed");
+        }
     }
-
-    CUTaskSchdule(task);
-
-    /* Run NTP server in time */
-    ntp_service(ctx);
-
-    return true;
-
-out_err:
-    return false;
+    ntp_socket_closed();
 }
- /************************ (C) COPYRIGHT 2021 SHANDONG KEBAI.LTD *******************END OF FILE******/
+
+/* DNS and the UDP timeout must not block scheduled radio downlinks.
+ * A single worker also owns the socket and resolver state. */
+static void *synchronize_periodically(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        CUSleepMS(NTP_SYNC_DEFAULT_CYCLE);
+        synchronize_clock();
+    }
+    return NULL;
+}
+
+bool ntp_service_initialize(void)
+{
+#ifdef __WIN__
+    WSADATA data;
+    if (WSAStartup(MAKEWORD(2, 2), &data)) {
+        return false;
+    }
+#endif
+    synchronize_clock();
+    pthread_t worker;
+    if (pthread_create(&worker, NULL, synchronize_periodically, NULL)) {
+        return false;
+    }
+    return pthread_detach(worker) == 0;
+}

@@ -26,11 +26,11 @@ void gateway_health_poll(uint64_t now, bool online, uint32_t sent, uint32_t conf
         return;
     }
     last = now;
-    int rx, ok, tx, bad, no_crc;
-    lora_forwarder_get_counters(&rx, &ok, &tx, &bad, &no_crc);
+    int received, valid, transmitted, invalid, unchecked;
+    lora_forwarder_get_counters(&received, &valid, &transmitted, &invalid, &unchecked);
     LOG("online=%d rx=%d ok=%d bad=%d no_crc=%d tx=%d down=%u "
         "sent=%u confirmed=%u pending=%u radio_idle=%llus",
-        online, rx, ok, bad, no_crc, tx, downlink_queue_delivered(),
+        online, received, valid, invalid, unchecked, transmitted, downlink_queue_delivered(),
         sent, confirmed, uplink_service_pending(), (unsigned long long)((now - last_radio) / 1000));
 }
 

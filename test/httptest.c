@@ -7,13 +7,13 @@
  * 2021-5-24     XuHaiChun      the first version
  */
 #include "../netService/NetCommon.h"
-#include "../netService/NetHttpMethod.h"
+#include "src/infrastructure/http_client.h"
 #include "httptest.h"
 
 int HttpTest(void) {
 	CULog("HTTP:1.1 >>> Test");
 #ifndef __WIN__
-    HTTPParam_T *http = NULL;
+    http_response_t *http = NULL;
     http = http_get(DOWNLOAD_OTAA_URL, NULL, 2000);
 	
 	if (http) {
@@ -35,7 +35,7 @@ int HttpTest(void) {
             printf("write sucess.\n");
         }
 
-        HttpRequest_Destory(http);
+        http_request_destroy(http);
 		
 	    return 1;
     }

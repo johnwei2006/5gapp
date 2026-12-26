@@ -6,36 +6,36 @@
 #include <stdlib.h>
 #include <string.h>
 
-size_t lora_packet_encode_downlink(const char *str, unsigned char *frame,
+size_t lora_packet_encode_downlink(const char *text, unsigned char *frame,
                                    size_t capacity, double *preamble)
 {
     static const unsigned char prefix[] = {2, 0, 0, 3, '{', '"', 't', 'x', 'p', 'k', '"', ':'};
-    if (!str) {
+    if (!text) {
         return 0;
     }
-    size_t n = strnlen(str, capacity);
+    size_t n = strnlen(text, capacity);
     size_t length = sizeof(prefix) + n + 1;
     if (length >= capacity) {
         return 0;
     }
 
-    JSON_Value *root = json_parse_string(str);
-    JSON_Object *obj = json_value_get_object(root);
-    if (!obj) {
+    JSON_Value *root = json_parse_string(text);
+    JSON_Object *object = json_value_get_object(root);
+    if (!object) {
         json_value_free(root);
         return 0;
     }
-    *preamble = json_object_get_number(obj, "prea");
+    *preamble = json_object_get_number(object, "prea");
     json_value_free(root);
     memcpy(frame, prefix, sizeof(prefix));
-    memcpy(frame + sizeof(prefix), str, n);
+    memcpy(frame + sizeof(prefix), text, n);
     frame[length - 1] = '}';
     return length;
 }
 
-uint8_t lora_packet_message_type(const char *msg)
+uint8_t lora_packet_message_type(const char *message)
 {
-    JSON_Value *root = msg ? json_parse_string(msg) : NULL;
+    JSON_Value *root = message ? json_parse_string(message) : NULL;
     const char *data = json_object_get_string(json_value_get_object(root), "data");
     uint8_t type = WAVE_MESSAGE_INVALID;
     if (data) {
@@ -70,16 +70,16 @@ void lora_packet_decode_uplink(const char *text, bool online, uplink_receiver_t 
         return;
     }
 
-    for (json_item_t *rx = array->value; rx; rx = rx->next) {
-        if (rx->type != JSON_OBJECT || !rx->value) {
+    for (json_item_t *received_packet = array->value; received_packet; received_packet = received_packet->next) {
+        if (received_packet->type != JSON_OBJECT || !received_packet->value) {
             continue;
         }
-        char *packet = malloc((size_t)json_item_eval_parse_text_len(rx) + 1);
+        char *packet = malloc((size_t)json_item_eval_parse_text_len(received_packet) + 1);
         if (!packet) {
             fprintf(stderr, "Cannot allocate uplink payload\n");
             break;
         }
-        json_item_parse_to_text(rx, packet);
+        json_item_parse_to_text(received_packet, packet);
         if (!receive(packet, online)) {
             break;
         }

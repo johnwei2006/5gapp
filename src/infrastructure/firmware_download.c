@@ -1,7 +1,7 @@
 #include "firmware_download.h"
-#include "netService/NetHttpMethod.h"
-#include "netService/NetCtxUserOption.h"
-#include "netService/OtaFile.h"
+#include "src/infrastructure/http_client.h"
+#include "src/infrastructure/network_options.h"
+#include "src/infrastructure/firmware_file.h"
 #include "Util/CUTask.h"
 #include <pthread.h>
 
@@ -24,11 +24,11 @@ static void deliver_result(void *argument)
 static void *download(void *argument)
 {
     download_job_t *job = argument;
-    HTTPParam_T *response = http_get(job->url, NULL, DOWNLOAD_OTAA_TIMEOUT);
+    http_response_t *response = http_get(job->url, NULL, DOWNLOAD_OTAA_TIMEOUT);
     job->success = response && response->len > 0 &&
-                   OtaStore(OtaPath(job->type), response->savebuf, (size_t)response->len,
+                   firmware_file_store(firmware_file_path(job->type), response->savebuf, (size_t)response->len,
                             job->checksum) == 0;
-    HttpRequest_Destory(response);
+    http_request_destroy(response);
     CUTaskDelayDo(deliver_result, 0, job);
     return NULL;
 }

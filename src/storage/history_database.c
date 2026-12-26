@@ -19,46 +19,46 @@
 
 /* The scheduler is the only owner. Never recreate a database just because
  * a legacy sidecar is missing. Both tables retain the deployed schema. */
-static sqlite3 *db;
+static sqlite3 *database;
 
 static bool execute(const char *sql)
 {
-    if (sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK) {
+    if (sqlite3_exec(database, sql, NULL, NULL, NULL) == SQLITE_OK) {
         return true;
     }
-    fprintf(stderr, "History: %s\n", sqlite3_errmsg(db));
+    fprintf(stderr, "History: %s\n", sqlite3_errmsg(database));
     return false;
 }
 
-static bool record(const char *sql, const char *uid, const char *msg)
+static bool record(const char *sql, const char *identifier, const char *message)
 {
-    sqlite3_stmt *stmt = NULL;
-    bool ok = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK &&
-              sqlite3_bind_text(stmt, 1, uid, -1, SQLITE_STATIC) == SQLITE_OK &&
-              sqlite3_bind_text(stmt, 2, msg, -1, SQLITE_STATIC) == SQLITE_OK &&
-              sqlite3_step(stmt) == SQLITE_DONE && sqlite3_changes(db) == 1;
+    sqlite3_stmt *statement = NULL;
+    bool ok = sqlite3_prepare_v2(database, sql, -1, &statement, NULL) == SQLITE_OK &&
+              sqlite3_bind_text(statement, 1, identifier, -1, SQLITE_STATIC) == SQLITE_OK &&
+              sqlite3_bind_text(statement, 2, message, -1, SQLITE_STATIC) == SQLITE_OK &&
+              sqlite3_step(statement) == SQLITE_DONE && sqlite3_changes(database) == 1;
     if (!ok) {
-        fprintf(stderr, "History record not updated: %s\n", sqlite3_errmsg(db));
+        fprintf(stderr, "History record not updated: %s\n", sqlite3_errmsg(database));
     }
-    sqlite3_finalize(stmt);
+    sqlite3_finalize(statement);
     return ok;
 }
 
-bool history_database_insert_pending(const char *uid, const char *msg)
+bool history_database_insert_pending(const char *identifier, const char *message)
 {
     return record("INSERT INTO unup_packets(uid,msg,up,ts) "
-                  "VALUES(?1,?2,0,strftime('%s','now'))", uid, msg);
+                  "VALUES(?1,?2,0,strftime('%s','now'))", identifier, message);
 }
 
-bool history_database_mark_uploaded(const char *uid, const char *msg)
+bool history_database_mark_uploaded(const char *identifier, const char *message)
 {
     if (!execute("BEGIN IMMEDIATE")) {
         return false;
     }
     if (record("DELETE FROM unup_packets WHERE rowid = (SELECT rowid FROM unup_packets "
-               "WHERE uid=?1 AND msg=?2 ORDER BY rowid LIMIT 1)", uid, msg) &&
+               "WHERE uid=?1 AND msg=?2 ORDER BY rowid LIMIT 1)", identifier, message) &&
         record("INSERT INTO up_packets(uid,msg,up,ts) VALUES(?1,?2,0,strftime('%s','now'))",
-               uid, msg) && execute("COMMIT")) {
+               identifier, message) && execute("COMMIT")) {
         return true;
     }
     execute("ROLLBACK");
@@ -84,9 +84,12 @@ void history_database_release(history_record_t *records, int count)
 
 int history_database_load_pending(history_record_t *records, int capacity)
 {
+    if (!records || capacity <= 0) {
+        return -1;
+    }
     sqlite3_stmt *statement = NULL;
     int count = 0;
-    int result = sqlite3_prepare_v2(db,
+    int result = sqlite3_prepare_v2(database,
         "SELECT uid,msg FROM unup_packets WHERE uid IS NOT NULL AND msg IS NOT NULL "
         "ORDER BY ts,rowid LIMIT ?1", -1, &statement, NULL);
     if (result == SQLITE_OK) {
@@ -107,7 +110,7 @@ int history_database_load_pending(history_record_t *records, int capacity)
     }
     sqlite3_finalize(statement);
     if (result != SQLITE_DONE) {
-        fprintf(stderr, "History query failed (%d): %s\n", result, sqlite3_errmsg(db));
+        fprintf(stderr, "History query failed (%d): %s\n", result, sqlite3_errmsg(database));
         history_database_release(records, count);
         return -1;
     }
@@ -116,10 +119,10 @@ int history_database_load_pending(history_record_t *records, int capacity)
 
 bool history_database_open(void)
 {
-    if (sqlite3_open(HISTORY_FILE, &db) != SQLITE_OK ||
+    if (sqlite3_open(HISTORY_FILE, &database) != SQLITE_OK ||
         !execute("CREATE TABLE IF NOT EXISTS up_packets(uid varchar(128),msg varchar(4000),up int,ts int8);"
                  "CREATE TABLE IF NOT EXISTS unup_packets(uid varchar(128),msg varchar(4000),up int,ts int8)")) {
-        fprintf(stderr, "Cannot initialize %s: %s\n", HISTORY_FILE, sqlite3_errmsg(db));
+        fprintf(stderr, "Cannot initialize %s: %s\n", HISTORY_FILE, sqlite3_errmsg(database));
         return false;
     }
     return true;

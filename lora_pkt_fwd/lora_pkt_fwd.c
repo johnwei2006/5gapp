@@ -57,10 +57,10 @@
 #include "src/transport/downlink_queue.h"
 #include "src/transport/lora_forwarder_adapter.h"
 #include "Common.h"
-#include "../Config.h"
+#include "src/infrastructure/gateway_config.h"
 #include "../Util/CUList.h"
 #include "../Util/CommonUtil.h"
-#include "MonitoSoftService.h"
+#include "src/infrastructure/gateway_watchdog.h"
 #include "../Util/SoftdWdg.h"
 #include "../lora/lora_update.h"
 
@@ -1508,11 +1508,11 @@ int lpf_main(int argc, char ** argv)
     sigaction(SIGINT, &sigact, NULL); /* Ctrl-C */
     sigaction(SIGTERM, &sigact, NULL); /* default "kill" command */
 
-    s_LpfMainThreadWatchdog = MSServiceRegister(LPF_MAIN_THREAD_WATCHDOG, THREAD_MAX_COUNT);
+    s_LpfMainThreadWatchdog = gateway_watchdog_register(LPF_MAIN_THREAD_WATCHDOG, THREAD_MAX_COUNT);
 
     /* main loop task : statistics collection */
     while (!exit_sig && !quit_sig) {
-        MSFeedSoftWtdInform(s_LpfMainThreadWatchdog);
+        gateway_watchdog_feed(s_LpfMainThreadWatchdog);
         wait_ms(10);
     }
 
@@ -1620,10 +1620,10 @@ void thread_up(void) {
     *(uint32_t *)(buff_up + 4) = net_mac_h;
     *(uint32_t *)(buff_up + 8) = net_mac_l;
 
-    s_ThreadUpWatchdog = MSServiceRegister(THREAD_UP_WATCHDOG, THREAD_MAX_COUNT);
+    s_ThreadUpWatchdog = gateway_watchdog_register(THREAD_UP_WATCHDOG, THREAD_MAX_COUNT);
 
     while (!exit_sig && !quit_sig) {
-        MSFeedSoftWtdInform(s_ThreadUpWatchdog);
+        gateway_watchdog_feed(s_ThreadUpWatchdog);
 
         /* fetch packets */
         pthread_mutex_lock(&mx_concent);
@@ -1711,7 +1711,7 @@ void thread_up(void) {
             uint32_t node_id = p->payload[2] << 24 | p->payload[3] << 16 | p->payload[4] << 8 | p->payload[5];
           
             /* Checking gatewayid */
-            if ( (gatewayAddr_1 != ConfigGetInfoGwId() && gatewayAddr_1 != 0) && (gatewayAddr_2 != ConfigGetInfoGwId() && gatewayAddr_2 != 0) ) {
+            if ( (gatewayAddr_1 != gateway_config_gateway_id() && gatewayAddr_1 != 0) && (gatewayAddr_2 != gateway_config_gateway_id() && gatewayAddr_2 != 0) ) {
 
 				continue;
             }
@@ -2360,13 +2360,13 @@ void thread_down(void) {
     beacon_pkt.payload[beacon_pyld_idx++] = 0xFF &  field_crc2;
     beacon_pkt.payload[beacon_pyld_idx++] = 0xFF & (field_crc2 >> 8);
 
-    s_ThreadDownWatchdog = MSServiceRegister(THREAD_DOWN_WATCHDOG, THREAD_MAX_COUNT);
+    s_ThreadDownWatchdog = gateway_watchdog_register(THREAD_DOWN_WATCHDOG, THREAD_MAX_COUNT);
 
     while (!exit_sig && !quit_sig) {
  
         wait_ms(5);
 
-        MSFeedSoftWtdInform(s_ThreadDownWatchdog);
+        gateway_watchdog_feed(s_ThreadDownWatchdog);
 
         msg_len = downlink_queue_pop(buff_down, sizeof(buff_down));
 
@@ -2639,11 +2639,11 @@ void thread_jit(void) {
 
 #define LGW_STAERR_MAXCNT 3000  
 
-    s_ThreadJitWatchdog = MSServiceRegister(THREAD_JIT_WATCHDOG, THREAD_MAX_COUNT);
+    s_ThreadJitWatchdog = gateway_watchdog_register(THREAD_JIT_WATCHDOG, THREAD_MAX_COUNT);
 
     while (!exit_sig && !quit_sig) {
 
-        MSFeedSoftWtdInform(s_ThreadJitWatchdog);
+        gateway_watchdog_feed(s_ThreadJitWatchdog);
 
         item = CUListFirst(&s_LoraTxList);
 

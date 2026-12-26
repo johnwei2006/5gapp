@@ -17,7 +17,7 @@ uint64_t CUGetUtcToCurMs(void);
 void CUSleepMS(int ms);
 const char* doubleToStr(double d);
 char* get_local_time(char* time_str, int len, struct timeval* tv);
-#if EN_MEMERY_DEBUG > 0
+#if EN_MEMORY_DEBUG > 0
 void *CUMalloc(size_t size, const char *file, const char *func, int ln);
 void CUFree(void *mem);
 void CUMemPrint(void);

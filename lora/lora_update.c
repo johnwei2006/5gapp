@@ -8,7 +8,7 @@
  * 2021-12-20    xuhaichun     modify node id Used for system compability 
 */
 #include "../Common.h"
-#include "../Config.h"
+#include "src/infrastructure/gateway_config.h"
 #include "../Util/crclib/crc8.h"
 #include "lora_update.h"
 #include "lora_firmware.h"
@@ -216,9 +216,9 @@ uint8_t LORA_UpdateCreatPushPkt(uint8_t *buffer)
   cnt += 4;
   //GWID
 #ifndef __WIN__ 
-  uint32_t gwID = htonl(ConfigGetInfoGwId());
+  uint32_t gwID = htonl(gateway_config_gateway_id());
 #else 
-  uint32_t gwID = ConfigGetInfoGwId();
+  uint32_t gwID = gateway_config_gateway_id();
 #endif
 
   memcpy(&buffer[cnt],(uint8_t *)&gwID,4);

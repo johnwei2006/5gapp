@@ -11,9 +11,8 @@ TARGET := output/lora-gateway
 GHTTP ?= libhttp/libghttp.a
 RADIO_SOURCES := src/service/uplink_service.c src/service/downlink_service.c \
                  src/transport/downlink_queue.c src/protocol/lora_packet_codec.c
-APP := main.c Config.c $(wildcard src/application/*.c src/transport/*.c src/protocol/*.c \
-       src/infrastructure/*.c) $(filter-out src/service/history_service.c,$(wildcard src/service/*.c)) \
-       Hisiniops.c MonitoSoftService.c
+APP := main.c $(wildcard src/application/*.c src/transport/*.c src/protocol/*.c \
+       src/infrastructure/*.c) $(filter-out src/service/history_service.c,$(wildcard src/service/*.c)) Hisiniops.c
 HISTORY ?= 0
 ifeq ($(HISTORY),1)
 APP += src/storage/history_database.c src/service/history_service.c sqlite/sqlite3.c
@@ -51,13 +50,14 @@ clean:
 	rm -rf output/obj output/tests output/lora-gateway output/bridge output/state
 
 HOSTFLAGS := -std=gnu99 -g -O1 -pthread $(INCLUDES) -Wall -Werror=implicit-function-declaration
-QUEUE_TEST := tests/queues.c $(RADIO_SOURCES) Util/CUTask.c Util/CommonUtil.c \
+QUEUE_TEST := tests/queues.c src/service/heartbeat_service.c $(RADIO_SOURCES) Util/CUTask.c Util/CommonUtil.c \
               Util/json.c Util/MD5.c lora/lora_firmware.c Util/crclib/crc16.c \
-              lora_pkt_fwd/base64.c lora_pkt_fwd/parson.c netService/OtaFile.c
+              lora_pkt_fwd/base64.c lora_pkt_fwd/parson.c src/infrastructure/firmware_file.c
 .PHONY: test sanitize
 test:
+	@sh tests/layers.sh
 	@mkdir -p output/tests
-	$(HOSTCC) $(HOSTFLAGS) $(SAN) tests/config.c Config.c lora_pkt_fwd/parson.c -lm -o output/tests/config
+	$(HOSTCC) $(HOSTFLAGS) $(SAN) tests/config.c src/infrastructure/gateway_config.c lora_pkt_fwd/parson.c -lm -o output/tests/config
 	$(HOSTCC) $(HOSTFLAGS) $(SAN) $(QUEUE_TEST) -lm -o output/tests/queues
 	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	cp tests/gateway.json "$$tmp/input.json"; cd "$$tmp"; \
@@ -69,7 +69,7 @@ sanitize:
 
 # Integration harness: same ARM objects as production except the hardware entry point.
 BRIDGE_OBJS := $(filter-out output/obj/main.o,$(OBJECTS)) output/obj/tests/bridge.o
-WRAPS := system ntp_service NetNtpServiceInitialize MSServiceRegister MSFeedSoftWtdInform MQTTAsync_sendMessage
+WRAPS := system ntp_service_initialize gateway_watchdog_register gateway_watchdog_feed MQTTAsync_sendMessage
 output/bridge: $(BRIDGE_OBJS) $(GHTTP) Makefile
 	$(CC) $(LDFLAGS) -o $@ $(BRIDGE_OBJS) $(GHTTP) -pthread -lrt -lm -ldl \
 		$(foreach f,$(WRAPS),-Wl,--wrap=$(f)) $(LDLIBS)
@@ -77,7 +77,8 @@ output/bridge: $(BRIDGE_OBJS) $(GHTTP) Makefile
 -include output/obj/tests/bridge.d
 
 STATE_OBJS := $(filter-out output/obj/main.o,$(OBJECTS)) output/obj/tests/state.o
-STATE_WRAPS := CUTickMS system OtaPath http_get HttpRequest_Destory MQTTAsync_sendMessage
+STATE_WRAPS := MQTTAsync_create MQTTAsync_connect MQTTAsync_setCallbacks MQTTAsync_subscribe \
+               MQTTAsync_free MQTTAsync_freeMessage CUTickMS system firmware_file_path http_get http_request_destroy MQTTAsync_sendMessage
 ifeq ($(HISTORY),1)
 output/state: $(STATE_OBJS) $(GHTTP) Makefile
 	$(CC) $(LDFLAGS) -o $@ $(STATE_OBJS) $(GHTTP) -pthread -lrt -lm -ldl \

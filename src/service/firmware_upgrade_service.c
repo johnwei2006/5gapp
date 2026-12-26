@@ -15,10 +15,10 @@
 #include "src/transport/downlink_queue.h"
 #include "src/infrastructure/firmware_download.h"
 #include "src/protocol/lora_packet_codec.h"
-#include "netService/NetCtxUserOption.h"
-#include "netService/OtaFile.h"
+#include "src/infrastructure/network_options.h"
+#include "src/infrastructure/firmware_file.h"
 #include "Common.h"
-#include "Config.h"
+#include "src/infrastructure/gateway_config.h"
 #include "Util/crclib/crc16.h"
 #include "Util/crclib/crc8.h"
 #include "lora/lora_update.h"
@@ -51,11 +51,11 @@ bool firmware_upgrade_busy(void)
     return busy;
 }
 
-static void apply_firmware(void *arg);
+static void apply_firmware(void *argument);
 
 static void report_status(firmware_status_t status)
 {
-    lora_node_t node = active_type == OTA_TYPE_GW_APP ? NULL : LORA_UpdateGerNowNode();
+    lora_node_t node = transferring ? LORA_UpdateGerNowNode() : NULL;
     send_status(active_identifier, active_version, active_type, status,
                 node ? node->nodeID : NULL, node ? node->progress : 0);
 }
@@ -72,13 +72,27 @@ static void download_complete(bool success)
     CUTaskDelayDo(apply_firmware, 5000, NULL);
 }
 
+/* Always acknowledge an accepted command before reporting its outcome. */
+static void reject_version(void *unused)
+{
+    (void)unused;
+    report_status(OTA_STATUS_UPGRADE_FAILURE);
+    set_busy(false);
+}
+
+static void reject_download(void *unused)
+{
+    (void)unused;
+    download_complete(false);
+}
+
 bool firmware_upgrade_start(const firmware_request_t *request)
 {
     if (firmware_upgrade_busy()) {
         LOGERR("OTA already in progress");
         return false;
     }
-    char *identifier = CUStringDup(request->firmware.mid);
+    char *identifier = CUStringDup(request->firmware.message_id);
     if (!identifier) {
         return false;
     }
@@ -101,11 +115,10 @@ bool firmware_upgrade_start(const firmware_request_t *request)
         LORA_UpdateSetNodeType(active_type);
     }
     set_busy(true);
-    if (active_type == OTA_TYPE_GW_APP && !strcmp(active_version, ConfigGetInfo()->version)) {
-        report_status(OTA_STATUS_UPGRADE_FAILURE);
-        set_busy(false);
+    if (active_type == OTA_TYPE_GW_APP && !strcmp(active_version, gateway_config_get()->version)) {
+        CUTaskDelayDo(reject_version, 0, NULL);
     } else if (!firmware_download_start(request, download_complete)) {
-        download_complete(false);
+        CUTaskDelayDo(reject_download, 0, NULL);
     }
     return true;
 }
@@ -130,9 +143,9 @@ typedef struct {
     uint8_t payload[];
 } node_reply_t;
 
-static void process_reply(void *arg)
+static void process_reply(void *argument)
 {
-    node_reply_t *reply = arg;
+    node_reply_t *reply = argument;
     if (!transferring) {
         free(reply);
         return;
@@ -150,7 +163,7 @@ static void process_reply(void *arg)
         (state == LORA_NODE_RESP_STATE_SAVE_OK && node->nowPkt == 0 && crc_pulled)) {
         finish_node(OTA_STATUS_UPGRADE_SUCCESS);
     } else if (state == LORA_NODE_RESP_STATE_SAVE_OK) {
-        /* Packet zero requests the CRC frame; it isn't itself a success ACK. */
+        /* downlink_frame_t zero requests the CRC frame; it isn't itself a success ACK. */
         if (!node->nowPkt && crc_receipt) {
             return; /* Duplicate request before the forwarder pulled our CRC. */
         }
@@ -200,7 +213,7 @@ static void poll_node(void *unused)
     int preamble = LORA_UpdateGetNodeType() == LORA_NODE_TYPE_ACT ? 8 : 314;
     if (++attempts > LORA_UPDATE_SEND_REPEAT || !size ||
         !lora_packet_encode_upgrade(packet, sizeof(packet), payload, size,
-                                    GetInfoCtrChannelFreq(), preamble)) {
+                                    gateway_config_control_frequency_hz(), preamble)) {
         finish_node(OTA_STATUS_UPGRADE_FAILURE);
         return;
     }
@@ -210,14 +223,14 @@ static void poll_node(void *unused)
     next_send = CUTickMS() + LORA_UPDATE_SEND_SECOND;
 }
 
-static void apply_firmware(void *arg)
+static void apply_firmware(void *argument)
 {
-    (void)arg;
+    (void)argument;
     firmware_type_t type = active_type;
     if (type == OTA_TYPE_GW_APP) {
         int rc = system("/home/shell/do_ota.sh " OTA_TMP_FILE);
         report_status(rc == 0 ? OTA_STATUS_UPGRADE_SUCCESS : OTA_STATUS_UPGRADE_FAILURE);
-    } else if (LORA_FirmwareOpen(OtaPath(type)) && LORA_UpdateSetFirstNode()) {
+    } else if (LORA_FirmwareOpen(firmware_file_path(type)) && LORA_UpdateSetFirstNode()) {
         transferring = true;
         attempts = 0;
         crc_receipt = 0;

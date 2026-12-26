@@ -44,7 +44,7 @@ typedef struct {
     firmware_type_t type;
     char version[VERSION_LEN_MAX];
     struct {
-        const char *mid;
+        const char *message_id;
         const char *url;
         const char *md5;
     } firmware;

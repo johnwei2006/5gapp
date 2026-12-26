@@ -1,7 +1,7 @@
 #include "platform_session.h"
 #include "Common.h"
-#include "Config.h"
-#include "netService/NetCtxUserOption.h"
+#include "src/infrastructure/gateway_config.h"
+#include "src/infrastructure/network_options.h"
 #include "src/protocol/platform_message_codec.h"
 #include "src/service/downlink_service.h"
 #include "src/service/firmware_upgrade_service.h"
@@ -26,7 +26,7 @@ static int send_message(platform_topic_t topic, char *payload, int qos, bool ret
         return -1;
     }
     int result = mqtt_client_publish(platform_topic_name(topic), payload, qos, retained);
-    free(payload);
+    platform_message_release(payload);
     return result;
 }
 
@@ -106,7 +106,7 @@ static void read_modem_identifier(const char *path, char *value, size_t capacity
 
 static char *status_message(const char *status)
 {
-    const ConfigInfo_t *config = ConfigGetInfo();
+    const gateway_config_t *config = gateway_config_get();
     char timestamp[32], imei[128] = {0}, iccid[128] = {0};
     time_t now = time(NULL);
     struct tm local;
@@ -115,25 +115,25 @@ static char *status_message(const char *status)
     }
     read_modem_identifier("./f03xx/imei", imei, sizeof(imei));
     read_modem_identifier("./f03xx/iccid", iccid, sizeof(iccid));
-    return platform_encode_status(status, timestamp, imei, iccid, config->freqgroup, config->version);
+    return platform_encode_status(status, timestamp, imei, iccid, config->frequency_group, config->version);
 }
 
 bool platform_session_start(void)
 {
-    const ConfigInfo_t *config = ConfigGetInfo();
-    if (!platform_topics_initialize(config->projectid, config->gatewayid_str)) {
+    const gateway_config_t *config = gateway_config_get();
+    if (!platform_topics_initialize(config->project_id, config->gateway_id_text)) {
         return false;
     }
     for (size_t index = 0; index < PLATFORM_SUBSCRIPTION_COUNT; ++index) {
         subscriptions[index] = platform_topic_name((platform_topic_t)index);
     }
-    heartbeat_service_initialize(CUTickMS(), config->heartbeatInterval < MIN_INTERVAL_SECONDS ?
-                                 MIN_INTERVAL_SECONDS : config->heartbeatInterval);
+    heartbeat_service_initialize(CUTickMS(), config->heartbeat_seconds < MIN_INTERVAL_SECONDS ?
+                                 MIN_INTERVAL_SECONDS : config->heartbeat_seconds);
     mqtt_client_config_t settings = {
-        .address = config->serverAddress,
-        .client_id = config->clientid,
-        .keep_alive_seconds = config->keepaliveInterval < MIN_INTERVAL_SECONDS ?
-                              MIN_INTERVAL_SECONDS : config->keepaliveInterval,
+        .address = config->server_address,
+        .client_id = config->client_id,
+        .keep_alive_seconds = config->keep_alive_seconds < MIN_INTERVAL_SECONDS ?
+                              MIN_INTERVAL_SECONDS : config->keep_alive_seconds,
         .will_topic = platform_topic_name(PLATFORM_STATUS),
         .will_payload = status_message("disconnect"),
         .subscriptions = subscriptions,
@@ -179,7 +179,7 @@ bool platform_session_poll(uint64_t now_ms)
 
 bool platform_session_online(void)
 {
-    return online;
+    return mqtt_client_state() == MQTT_CONNECTED;
 }
 
 uint32_t platform_session_confirmed(void)

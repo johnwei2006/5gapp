@@ -10,7 +10,7 @@
 #define  OTA_TMP_DATA_FILE   "/tmp/DataFirmware"
 #define  OTA_TMP_ACT_FILE    "/tmp/ActFirmware"
 #define  OTA_TMP_IRRI_FILE   "/tmp/IrriFirmware"
-#else 
+#else
 #define  OTA_TMP_DATA_FILE   "DataFirmware"
 #define  OTA_TMP_ACT_FILE    "ActFirmware"
 #define  OTA_TMP_IRRI_FILE   "IrriFirmware"

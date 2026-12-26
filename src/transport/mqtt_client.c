@@ -6,6 +6,7 @@
 #include <pthread.h>
 #include <limits.h>
 
+#define SUBSCRIPTION_TIMEOUT_MS 10000
 #define MQTT_QUEUE_LIMIT 200
 #define MQTT_PAYLOAD_LIMIT (256 * 1024)
 
@@ -14,6 +15,7 @@ static mqtt_client_config_t settings;
 static MQTTAsync_willOptions will = MQTTAsync_willOptions_initializer;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static mqtt_connection_state_t state = MQTT_OFFLINE;
+static uint64_t subscription_deadline_ms;
 static size_t pending_subscriptions, queued;
 
 typedef struct {
@@ -24,6 +26,11 @@ typedef struct {
 mqtt_connection_state_t mqtt_client_state(void)
 {
     pthread_mutex_lock(&lock);
+    if (state == MQTT_CONNECTING && subscription_deadline_ms &&
+        CUTickMS() >= subscription_deadline_ms) {
+        state = MQTT_SUBSCRIPTION_FAILED;
+        fprintf(stderr, "MQTT subscription timeout (%zu pending)\n", pending_subscriptions);
+    }
     mqtt_connection_state_t result = state;
     pthread_mutex_unlock(&lock);
     return result;
@@ -117,6 +124,9 @@ static void subscribed(void *context, MQTTAsync_successData *response)
 static void connected(void *context, MQTTAsync_successData *response)
 {
     (void)response;
+    pthread_mutex_lock(&lock);
+    subscription_deadline_ms = CUTickMS() + SUBSCRIPTION_TIMEOUT_MS;
+    pthread_mutex_unlock(&lock);
     for (size_t index = 0; index < settings.subscription_count; ++index) {
         MQTTAsync_responseOptions options = MQTTAsync_responseOptions_initializer;
         options.onSuccess = subscribed;
@@ -137,6 +147,7 @@ bool mqtt_client_connect(void)
     options.cleansession = 1;
     options.will = &will;
     pthread_mutex_lock(&lock);
+    subscription_deadline_ms = 0;
     pending_subscriptions = settings.subscription_count;
     state = MQTT_CONNECTING;
     pthread_mutex_unlock(&lock);

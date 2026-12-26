@@ -5,9 +5,9 @@
 
 #define ACTWAVE_PREAMBLE 8
 
-bool downlink_service_enqueue(const char *str)
+bool downlink_service_enqueue(const char *text)
 {
-    return downlink_service_enqueue_tracked(str, NULL);
+    return downlink_service_enqueue_tracked(text, NULL);
 }
 
 bool downlink_service_enqueue_tracked(const char *packet, uint64_t *receipt)

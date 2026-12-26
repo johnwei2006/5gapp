@@ -1,7 +1,7 @@
 /* Exercise gateway startup and both packet-forwarder boundaries against loopback MQTT.
  * No radio, network time synchronization, watchdog device or system commands. */
 #include "Common.h"
-#include "Config.h"
+#include "src/infrastructure/gateway_config.h"
 #include "src/application/gateway_application.h"
 #include "src/transport/downlink_queue.h"
 #include "src/transport/lora_forwarder_adapter.h"
@@ -9,14 +9,13 @@
 #include "mqtt/MQTTAsync.h"
 #include <assert.h>
 
-void __wrap_ntp_service(void *arg) { (void)arg; }
-bool __wrap_NetNtpServiceInitialize(void *arg) { (void)arg; return true; }
-void *__wrap_MSServiceRegister(const char *name, uint8_t count)
+bool __wrap_ntp_service_initialize(void) { return true; }
+void *__wrap_gateway_watchdog_register(const char *name, uint8_t count)
 {
     (void)count;
     return (void *)name;
 }
-int __wrap_MSFeedSoftWtdInform(void *p) { return p != NULL; }
+int __wrap_gateway_watchdog_feed(void *p) { return p != NULL; }
 int __wrap_system(const char *cmd) { (void)cmd; abort(); }
 
 static bool connected;
@@ -43,8 +42,8 @@ int __wrap_MQTTAsync_sendMessage(MQTTAsync client, const char *topic,
 
 int main(void)
 {
-    assert(ConfigLoad("tests/gateway.json", "VERSION") == 0);
-    assert(!strcmp(ConfigGetInfo()->serverAddress, "tcp://127.0.0.1:1883"));
+    assert(gateway_config_load("tests/gateway.json", "VERSION") == 0);
+    assert(!strcmp(gateway_config_get()->server_address, "tcp://127.0.0.1:1883"));
     CUTaskInit();
     assert(gateway_application_start());
     bool injected = false, down = false;

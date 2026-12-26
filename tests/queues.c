@@ -1,4 +1,5 @@
 #include <assert.h>
+#include "src/service/heartbeat_service.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -8,7 +9,7 @@
 #include "src/protocol/lora_packet_codec.h"
 #include "src/service/uplink_service.h"
 #include "Util/CUTask.h"
-#include "netService/OtaFile.h"
+#include "src/infrastructure/firmware_file.h"
 #include "lora/lora_firmware.h"
 #include "Util/crclib/crc16.h"
 
@@ -205,11 +206,11 @@ static void firmware(void)
 static void ota(void)
 {
     const char *expected = "900150983cd24fb0d6963f7d28e17f72";
-    assert(!OtaPath(99));
-    assert(OtaStore("sentinel", "abc", 3, expected) == 0);
-    assert(OtaStore("image", "abc", 3, expected) == 0);
-    assert(OtaStore("image", "xyz", 3, expected) != 0);
-    assert(OtaStore("missing/file", "abc", 3, expected) != 0);
+    assert(!firmware_file_path(99));
+    assert(firmware_file_store("sentinel", "abc", 3, expected) == 0);
+    assert(firmware_file_store("image", "abc", 3, expected) == 0);
+    assert(firmware_file_store("image", "xyz", 3, expected) != 0);
+    assert(firmware_file_store("missing/file", "abc", 3, expected) != 0);
     const char *paths[] = {"sentinel", "image"};
     for (size_t i = 0; i < 2; ++i) {
         char data[4] = {0};
@@ -220,8 +221,32 @@ static void ota(void)
     puts("PASS OTA staging: verified publish, rollback, unrelated file preserved");
 }
 
+static unsigned heartbeat_count;
+static int send_heartbeat(uint32_t *message_id)
+{
+    *message_id = heartbeat_count++;
+    return 0;
+}
+
+static void check_heartbeat(void)
+{
+    heartbeat_service_initialize(0, 60);
+    assert(heartbeat_service_poll(59999, send_heartbeat) && !heartbeat_count);
+    assert(heartbeat_service_poll(60000, send_heartbeat));
+    assert(!heartbeat_service_acknowledge(1));
+    assert(heartbeat_service_acknowledge(0) && !heartbeat_service_acknowledge(0));
+    for (int minute = 2; minute <= 5; ++minute) {
+        assert(heartbeat_service_poll(minute * 60000, send_heartbeat));
+        assert(heartbeat_service_poll(minute * 60000 + 8000, send_heartbeat) == (minute != 5));
+        assert(!heartbeat_service_acknowledge(minute - 1));
+    }
+    assert(heartbeat_count == 5);
+    puts("PASS heartbeat: interval, MID zero, duplicate and expired ACK, failure threshold");
+}
+
 int main(void)
 {
+    check_heartbeat();
     check_downlink();
     concurrent();
     check_uplink();

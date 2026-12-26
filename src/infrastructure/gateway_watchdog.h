@@ -1,5 +1,7 @@
 #ifndef __MONITOSOFTSERVICE_H
 #define __MONITOSOFTSERVICE_H
+#include <stdint.h>
+#include <stdbool.h>
 
 /* Threads name for monitor soft service */
 /*
@@ -36,8 +38,8 @@ do { \
 	} \
 }while(0);
 
-int     MSFeedSoftWtdInform(void* arg);
-void*   MSServiceRegister(const char* name, uint8_t timeoutCnt);
-void	MSServiceInit(void);
+int     gateway_watchdog_feed(void* arg);
+void*   gateway_watchdog_register(const char* name, uint8_t timeout_count);
+bool gateway_watchdog_initialize(void);
 
 #endif//!@__MONITOSERVICE_H

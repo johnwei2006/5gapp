@@ -12,6 +12,7 @@
  * 2023-1-12     XuHaiChun      Modify Heartbeat send period
  */
 #include "platform_message_codec.h"
+#include "src/interface/radio_frame.h"
 #include "Util/json.h"
 #include "parson.h"
 #include <math.h>
@@ -19,28 +20,23 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define T_KEEPALIVE  "keepalive"
-#define T_HISTORY_UPLINK  "hisuplink"
-#define T_FAULT     "fault"
-#define T_RESP      "resp"
-#define T_CMD       "cmd"
-#define T_MID       "mid"
-#define T_ID        "id"
-#define T_CODE      "code"
-#define T_WILL      "will"
-#define T_OTA       "otanotify"
-#define T_OTA_P     "otaPost"
-#define T_STATUS    "status"
-#define T_TYPE      "type"
-#define T_VER       "version"
-#define T_NDID      "ndId"
-#define T_PERCENT   "percent"
-#define T_GRSSI     "grssi"
-//LORA
-#define T_TXPK      "txpk"
-#define T_RXPK      "rxpk"
+#define COMMAND_HEARTBEAT  "keepalive"
+#define COMMAND_HISTORY_UPLINK  "hisuplink"
+#define COMMAND_RESPONSE      "resp"
+#define FIELD_COMMAND       "cmd"
+#define FIELD_MESSAGE_ID       "mid"
+#define FIELD_IDENTIFIER        "id"
+#define COMMAND_WILL      "will"
+#define COMMAND_UPGRADE_PROGRESS     "otaPost"
+#define FIELD_STATUS    "status"
+#define FIELD_TYPE      "type"
+#define FIELD_VERSION       "version"
+#define FIELD_NODE_ID      "ndId"
+#define FIELD_PERCENT   "percent"
+#define FIELD_SIGNAL_STRENGTH     "grssi"
+#define FIELD_DOWNLINK      "txpk"
 
-#define T_UPLINK "uplink"
+#define COMMAND_UPLINK "uplink"
 
 static char topics[PLATFORM_TOPIC_COUNT][128];
 
@@ -69,6 +65,11 @@ const char *platform_topic_name(platform_topic_t topic)
     return topics[topic];
 }
 
+void platform_message_release(char *payload)
+{
+    free(payload);
+}
+
 static char *serialize(json_item_t *item)
 {
     int length = item ? json_item_eval_parse_text_len(item) : 0;
@@ -80,13 +81,13 @@ static char *serialize(json_item_t *item)
     return text;
 }
 
-static json_item_t *envelope(const char *cmd, const char *mid)
+static json_item_t *envelope(const char *command, const char *message_id)
 {
     json_item_t *json = json_item_create(JSON_OBJECT, NULL);
-    if (cmd) {
-        json_item_add_subitem(json, J_CREATE_S(T_CMD, cmd));
+    if (command) {
+        json_item_add_subitem(json, J_CREATE_S(FIELD_COMMAND, command));
     }
-    json_item_add_subitem(json, J_CREATE_S(T_MID, mid));
+    json_item_add_subitem(json, J_CREATE_S(FIELD_MESSAGE_ID, message_id));
     return json;
 }
 
@@ -99,7 +100,7 @@ static json_item_t *numbered_message(const char *command, uint32_t message_id)
 
 char *platform_encode_heartbeat(uint32_t message_id)
 {
-    return serialize(numbered_message(T_KEEPALIVE, message_id));
+    return serialize(numbered_message(COMMAND_HEARTBEAT, message_id));
 }
 
 char *platform_encode_uplink(const char *const *packets, size_t count, bool history, uint32_t message_id)
@@ -117,17 +118,17 @@ char *platform_encode_uplink(const char *const *packets, size_t count, bool hist
         }
         json_item_add_subitem(array, packet);
     }
-    json_item_t *message = numbered_message(history ? T_HISTORY_UPLINK : T_UPLINK, message_id);
+    json_item_t *message = numbered_message(history ? COMMAND_HISTORY_UPLINK : COMMAND_UPLINK, message_id);
     json_item_add_subitem(message, array);
     return serialize(message);
 }
 
-char *platform_encode_response(const char *mid, bool reboot)
+char *platform_encode_response(const char *message_id, bool reboot)
 {
-    json_item_t *json = envelope(reboot ? NULL : T_RESP, mid);
+    json_item_t *json = envelope(reboot ? NULL : COMMAND_RESPONSE, message_id);
     if (reboot) {
-        json_item_add_subitem(json, J_CREATE_S(T_STATUS, "1"));
-        json_item_add_subitem(json, J_CREATE_S(T_GRSSI, "28"));
+        json_item_add_subitem(json, J_CREATE_S(FIELD_STATUS, "1"));
+        json_item_add_subitem(json, J_CREATE_S(FIELD_SIGNAL_STRENGTH, "28"));
     }
     return serialize(json);
 }
@@ -138,8 +139,8 @@ char *platform_encode_status(const char *status, const char *timestamp, const ch
     char buf[128] = {0};
     snprintf(buf, sizeof(buf), "%d", rand());
     json_item_t *json = json_item_create(JSON_OBJECT, NULL);
-    json_item_add_subitem(json, J_CREATE_S(T_CMD, T_WILL));
-    json_item_add_subitem(json, J_CREATE_S(T_MID, buf));
+    json_item_add_subitem(json, J_CREATE_S(FIELD_COMMAND, COMMAND_WILL));
+    json_item_add_subitem(json, J_CREATE_S(FIELD_MESSAGE_ID, buf));
     json_item_add_subitem(json, J_CREATE_S("time", timestamp));
     if (*imei) {
         json_item_add_subitem(json, J_CREATE_S("imei", imei));
@@ -169,39 +170,39 @@ char *platform_encode_progress(const char *identifier, const char *version, uint
     default: code = DOWNLOAD_OTAA_UPDATE_FAILURE; break;
     }
     json_item_t *json = json_item_create(JSON_OBJECT, NULL);
-    json_item_add_subitem(json, J_CREATE_S(T_CMD, T_OTA_P));
-    json_item_add_subitem(json, J_CREATE_I(T_TYPE, type));
-    json_item_add_subitem(json, J_CREATE_S(T_STATUS, code));
-    json_item_add_subitem(json, J_CREATE_S(gateway ? T_MID : T_ID, identifier));
-    json_item_add_subitem(json, J_CREATE_S(T_VER, version));
+    json_item_add_subitem(json, J_CREATE_S(FIELD_COMMAND, COMMAND_UPGRADE_PROGRESS));
+    json_item_add_subitem(json, J_CREATE_I(FIELD_TYPE, type));
+    json_item_add_subitem(json, J_CREATE_S(FIELD_STATUS, code));
+    json_item_add_subitem(json, J_CREATE_S(gateway ? FIELD_MESSAGE_ID : FIELD_IDENTIFIER, identifier));
+    json_item_add_subitem(json, J_CREATE_S(FIELD_VERSION, version));
     if (node_id) {
         const uint8_t *id = node_id;
         char hex[9];
         snprintf(hex, sizeof(hex), "%02x%02x%02x%02x", id[0], id[1], id[2], id[3]);
-        json_item_add_subitem(json, J_CREATE_S(T_NDID, hex));
+        json_item_add_subitem(json, J_CREATE_S(FIELD_NODE_ID, hex));
     }
     if (node_id || status == OTA_STATUS_UPGRADE_SUCCESS) {
         char percent[16];
         progress = status == OTA_STATUS_UPGRADE_SUCCESS ? 100.0 : progress;
         snprintf(percent, sizeof(percent), "%.2f", progress);
-        json_item_add_subitem(json, J_CREATE_S(T_PERCENT, percent));
+        json_item_add_subitem(json, J_CREATE_S(FIELD_PERCENT, percent));
     }
     return serialize(json);
 }
 
-static bool decode_upgrade(JSON_Object *obj, bool node, platform_event_t *event)
+static bool decode_upgrade(JSON_Object *object, bool node, platform_event_t *event)
 {
     firmware_request_t ota = {0};
-    const char *version = json_object_get_string(obj, T_VER);
-    const char *url = json_object_get_string(obj, "url");
-    const char *id = json_object_get_string(obj, T_ID);
-    const char *md5 = json_object_get_string(obj, "md5");
-    const char *transport = json_object_get_string(obj, "sendtype");
-    double type = json_object_get_number(obj, T_TYPE);
+    const char *version = json_object_get_string(object, FIELD_VERSION);
+    const char *url = json_object_get_string(object, "url");
+    const char *id = json_object_get_string(object, FIELD_IDENTIFIER);
+    const char *md5 = json_object_get_string(object, "md5");
+    const char *transport = json_object_get_string(object, "sendtype");
+    double type = json_object_get_number(object, FIELD_TYPE);
     if (!version || !*version || strlen(version) >= sizeof(ota.version) ||
         !url || !*url || !id || !*id || !md5 || strlen(md5) != 32 ||
         !transport || strcmp(transport, "http") ||
-        json_value_get_type(json_object_get_value(obj, T_TYPE)) != JSONNumber ||
+        json_value_get_type(json_object_get_value(object, FIELD_TYPE)) != JSONNumber ||
         (node ? !IS_UPDATE_NODE_TYPE(type) : type != OTA_TYPE_GW_APP)) {
         return false;
     }
@@ -209,10 +210,10 @@ static bool decode_upgrade(JSON_Object *obj, bool node, platform_event_t *event)
     strcpy(ota.version, version);
     ota.firmware.md5 = md5;
     ota.firmware.url = url;
-    ota.firmware.mid = id;
+    ota.firmware.message_id = id;
 
     if (node) {
-        JSON_Array *ids = json_object_get_array(obj, "ndIds");
+        JSON_Array *ids = json_object_get_array(object, "ndIds");
         size_t count = json_array_get_count(ids);
         if (!count || count > UINT8_MAX || strlen(version) != 12 ||
             strspn(version, "0123456789") != 12) {
@@ -220,7 +221,7 @@ static bool decode_upgrade(JSON_Object *obj, bool node, platform_event_t *event)
         }
         for (size_t i = 0; i < count; ++i) {
             ota.node_ids[i] = json_array_get_string(ids, i);
-            const char *addr = json_array_get_string(ids, i);
+            const char *addr = ota.node_ids[i];
             if (!addr || strlen(addr) != 8 || strspn(addr, "0123456789abcdefABCDEF") != 8) {
                 return false;
             }
@@ -232,20 +233,20 @@ static bool decode_upgrade(JSON_Object *obj, bool node, platform_event_t *event)
     return true;
 }
 
-static void decode_object(platform_topic_t topic, JSON_Object *obj,
+static void decode_object(platform_topic_t topic, JSON_Object *object,
                           void (*handle)(const platform_event_t *))
 {
     platform_event_t event = {.topic = topic};
     if (topic == PLATFORM_NODE_UPGRADE || topic == PLATFORM_GATEWAY_UPGRADE) {
-        if (decode_upgrade(obj, topic == PLATFORM_NODE_UPGRADE, &event)) {
+        if (decode_upgrade(object, topic == PLATFORM_NODE_UPGRADE, &event)) {
             handle(&event);
         }
         return;
     }
-    const char *id = json_object_get_string(obj, T_MID);
+    const char *id = json_object_get_string(object, FIELD_MESSAGE_ID);
     char numeric[16];
-    if (json_value_get_type(json_object_get_value(obj, T_MID)) == JSONNumber) {
-        double value = json_object_get_number(obj, T_MID);
+    if (json_value_get_type(json_object_get_value(object, FIELD_MESSAGE_ID)) == JSONNumber) {
+        double value = json_object_get_number(object, FIELD_MESSAGE_ID);
         if (!(value >= 0 && value <= UINT32_MAX && value == trunc(value))) {
             return;
         }
@@ -256,14 +257,14 @@ static void decode_object(platform_topic_t topic, JSON_Object *obj,
         return;
     }
     event.identifier = id;
-    char packet[1000];
+    char packet[DOWNLINK_FRAME_CAPACITY];
     if (topic == PLATFORM_ACKNOWLEDGEMENT || topic == PLATFORM_HEARTBEAT_ACKNOWLEDGEMENT) {
         if (strlen(id) > 10 || id[strspn(id, "0123456789")] || strtoull(id, NULL, 10) > UINT32_MAX) {
             return;
         }
         event.data.message_id = (uint32_t)strtoull(id, NULL, 10);
     } else if (topic == PLATFORM_CONTROL || topic == PLATFORM_DOWNLINK) {
-        JSON_Value *value = json_object_get_value(obj, T_TXPK);
+        JSON_Value *value = json_object_get_value(object, FIELD_DOWNLINK);
         if (!json_value_get_object(value) ||
             json_serialize_to_buffer(value, packet, sizeof(packet)) != JSONSuccess) {
             return;

@@ -7,24 +7,24 @@
 #include "userOptions.h"
 #include "src/service/history_service.h"
 
-typedef struct Entry {
-    CULIST_ENTRY(struct Entry);
+typedef struct uplink_entry_t {
+    CULIST_ENTRY(struct uplink_entry_t);
     uint64_t last_try;
     unsigned attempts;
     unsigned sent;
-    uint32_t mids[UPLINK_ATTEMPTS];
-    char uid[30];
+    uint32_t message_ids[UPLINK_ATTEMPTS];
+    char identifier[30];
     char *text;
-} Entry;
+} uplink_entry_t;
 
 typedef struct {
-    Entry head;
+    uplink_entry_t head;
     unsigned count;
-} Queue;
+} uplink_queue_t;
 
-static Queue live = {.head = {.next = &live.head, .prev = &live.head}};
+static uplink_queue_t live = {.head = {.next = &live.head, .prev = &live.head}};
 
-static void discard(Queue *queue, Entry *item)
+static void discard(uplink_queue_t *queue, uplink_entry_t *item)
 {
     CUListDel(item);
     --queue->count;
@@ -32,10 +32,10 @@ static void discard(Queue *queue, Entry *item)
     free(item);
 }
 
-static void archive(const Entry *item)
+static void archive(const uplink_entry_t *item)
 {
 #if EN_HISTORY_SQLDB
-    if (!history_service_archive(item->uid, item->text)) {
+    if (!history_service_archive(item->identifier, item->text)) {
         fprintf(stderr, "Cannot archive uplink packet\n");
     }
 #else
@@ -55,7 +55,7 @@ static bool enqueue_packet(char *packet, bool online)
         fprintf(stderr, "Uplink queue full; dropping remaining packets\n");
         return false;
     }
-    Entry *item = calloc(1, sizeof(*item));
+    uplink_entry_t *item = calloc(1, sizeof(*item));
     if (!item) {
         free(packet);
         fprintf(stderr, "Cannot allocate uplink entry\n");
@@ -63,7 +63,7 @@ static bool enqueue_packet(char *packet, bool online)
     }
     item->text = packet;
 #if EN_HISTORY_SQLDB
-    snprintf(item->uid, sizeof(item->uid), "%u-%09d", (unsigned)time(NULL), rand());
+    snprintf(item->identifier, sizeof(item->identifier), "%u-%09d", (unsigned)time(NULL), rand());
 #endif
     if (online && live.count < UPLINK_LIMIT) {
         CUListAdd(&live.head, item);
@@ -83,13 +83,13 @@ void uplink_service_receive(const char *text, bool online)
     }
 }
 
-bool uplink_service_acknowledge(uint32_t mid)
+bool uplink_service_acknowledge(uint32_t message_id)
 {
-    Entry *item;
+    uplink_entry_t *item;
     CUListForeach(&live.head, item) {
         /* Zero is a valid MID. Never match a packet that hasn't been sent. */
         for (unsigned i = 0; i < item->sent; ++i) {
-            if (item->mids[i] == mid) {
+            if (item->message_ids[i] == message_id) {
                 discard(&live, item);
                 return true;
             }
@@ -103,7 +103,7 @@ bool uplink_service_poll(uint64_t now, publish_packets_t publish)
 #if EN_HISTORY_SQLDB
     history_service_poll(now, publish);
 #endif
-    Entry *item;
+    uplink_entry_t *item;
     CUListForeach(&live.head, item) {
         if (item->attempts && now - item->last_try < UPLINK_RETRY_MS) {
             continue;
@@ -117,7 +117,7 @@ bool uplink_service_poll(uint64_t now, publish_packets_t publish)
         const char *packet = item->text;
         item->last_try = now;
         ++item->attempts;
-        if (publish(&packet, 1, false, &item->mids[item->sent]) != 0) {
+        if (publish(&packet, 1, false, &item->message_ids[item->sent]) != 0) {
             return false;
         }
         ++item->sent;

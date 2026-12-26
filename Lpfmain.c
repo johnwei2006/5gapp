@@ -26,7 +26,7 @@ void* lpf_main(void* arg)
         {
             lastSendTime = CUTickMS();
          
-#if EN_MEMERY_DEBUG > 0
+#if EN_MEMORY_DEBUG > 0
             lora_forwarder_receive_uplink(RECV_CONTENT);
          //  CUMemPrint();
 #endif

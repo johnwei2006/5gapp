@@ -8,22 +8,24 @@
 #include "src/transport/downlink_queue.h"
 #include "src/service/firmware_upgrade_service.h"
 #include "src/protocol/platform_message_codec.h"
-#include "netService/NetCtxUserOption.h"
+#include "src/infrastructure/network_options.h"
 #include "Util/crclib/crc8.h"
 #include "lora/lora_update.h"
-#include "netService/NetHttpMethod.h"
+#include "src/infrastructure/http_client.h"
 #include "sqlite/sqlite3.h"
 #include <assert.h>
+#include "src/transport/mqtt_client.h"
+#include "src/service/downlink_service.h"
 
 static uint64_t now;
-static unsigned downloads;
+static unsigned downloads, replies;
 static unsigned failures, successes, replays;
 static bool reject;
 static sqlite3 *reader;
 static const char *file = "staged.bin";
 
 uint64_t __wrap_CUTickMS(void) { return now; }
-const char *__wrap_OtaPath(unsigned type) { (void)type; return file; }
+const char *__wrap_firmware_file_path(unsigned type) { (void)type; return file; }
 int __wrap_system(const char *cmd)
 {
     assert(!strcmp(cmd, "/home/shell/do_ota.sh " OTA_TMP_FILE));
@@ -34,15 +36,18 @@ void *__wrap_http_get(const char *url, const char *params, int timeout)
     (void)params;
     (void)timeout;
     assert(!strcmp(url, "http://localhost/image"));
-    static HTTPParam_T response = {.savebuf = "abc", .len = 3};
+    static http_response_t response = {.savebuf = "abc", .len = 3};
     return &response;
 }
-void __wrap_HttpRequest_Destory(void *request) { assert(request); }
+void __wrap_http_request_destroy(void *request) { assert(request); }
 int __wrap_MQTTAsync_sendMessage(MQTTAsync client, const char *topic,
                                  const MQTTAsync_message *msg, MQTTAsync_responseOptions *opts)
 {
     (void)client;
-    (void)topic;
+    if (!strcmp(topic, platform_topic_name(PLATFORM_RESPONSE))) {
+        assert(msg->qos == 1);
+        ++replies;
+    }
     (void)opts;
     JSON_Value *root = json_parse_string(msg->payload);
     assert(root);
@@ -54,6 +59,84 @@ int __wrap_MQTTAsync_sendMessage(MQTTAsync client, const char *topic,
     }
     json_value_free(root);
     return MQTTASYNC_SUCCESS;
+}
+
+static MQTTAsync_messageArrived *receive;
+static MQTTAsync_responseOptions subscription;
+
+int __wrap_MQTTAsync_create(MQTTAsync *client, const char *address, const char *identifier,
+                            int persistence, void *context)
+{
+    *client = &subscription;
+    return MQTTASYNC_SUCCESS;
+}
+
+int __wrap_MQTTAsync_setCallbacks(MQTTAsync client, void *context, MQTTAsync_connectionLost *lost,
+                                  MQTTAsync_messageArrived *arrived, MQTTAsync_deliveryComplete *sent)
+{
+    receive = arrived;
+    return MQTTASYNC_SUCCESS;
+}
+
+int __wrap_MQTTAsync_connect(MQTTAsync client, const MQTTAsync_connectOptions *options)
+{
+    options->onSuccess(NULL, NULL);
+    return MQTTASYNC_SUCCESS;
+}
+
+int __wrap_MQTTAsync_subscribe(MQTTAsync client, const char *topic, int qos,
+                              MQTTAsync_responseOptions *options)
+{
+    subscription = *options;
+    return MQTTASYNC_SUCCESS;
+}
+
+void __wrap_MQTTAsync_free(void *pointer) { (void)pointer; }
+void __wrap_MQTTAsync_freeMessage(MQTTAsync_message **message) { (void)message; }
+
+static void check_transport(void)
+{
+    static const char *topics[] = {"ack", "control", "down"};
+    mqtt_client_config_t config = {
+        .will_payload = "offline", .subscriptions = topics, .subscription_count = 3,
+        .receive = platform_session_receive
+    };
+    assert(mqtt_client_start(&config));
+    MQTTAsync_successData result = {0};
+    subscription.onSuccess(NULL, &result);
+    subscription.onSuccess(NULL, &result);
+    assert(!platform_session_online());
+    now += 10000;
+    assert(mqtt_client_state() == MQTT_SUBSCRIPTION_FAILED);
+    assert(mqtt_client_connect());
+    for (int index = 0; index < 3; ++index) {
+        subscription.onSuccess(NULL, &result);
+    }
+    assert(platform_session_online()); /* Before the main loop's first poll. */
+    char payload[] = "{\"mid\":9,\"txpk\":{\"prea\":8}}!";
+    MQTTAsync_message message = MQTTAsync_message_initializer;
+    message.payload = payload;
+    message.payloadlen = sizeof(payload) - 2;
+    assert(receive(NULL, "down", 4, &message));
+    memset(payload, 0, sizeof(payload));
+    assert(!replies);
+    CUTaskHandle();
+    unsigned char frame[DOWNLINK_FRAME_CAPACITY];
+    assert(replies == 1 && downlink_queue_pop(frame, sizeof(frame)) > 0);
+    assert(!strcmp((char *)frame + 4, "{\"txpk\":{\"prea\":8}}"));
+    assert(receive(NULL, "down", 4, &message)); /* Embedded NUL. */
+    CUTaskHandle();
+    platform_session_receive(PLATFORM_DOWNLINK, "{\"mid\":1.5,\"txpk\":{}}");
+    assert(replies == 1 && downlink_queue_pop(frame, sizeof(frame)) < 0);
+    for (int index = 0; index < DOWNLINK_QUEUE_LIMIT; ++index) {
+        assert(downlink_service_enqueue("{}"));
+    }
+    platform_session_receive(PLATFORM_DOWNLINK, "{\"mid\":10,\"txpk\":{}}");
+    assert(replies == 1);
+    for (int index = 0; index < DOWNLINK_QUEUE_LIMIT; ++index) {
+        assert(downlink_queue_pop(frame, sizeof(frame)) > 0);
+    }
+    puts("PASS ARM MQTT boundary: missing SUBACK, early online, counted payload, no false reply");
 }
 
 static void advance(unsigned ms)
@@ -103,7 +186,7 @@ static void read_frame(void)
 
 static void ota(void)
 {
-    assert(platform_topics_initialize("project", "gateway"));
+
     assert(firmware_upgrade_initialize(platform_session_report));
     notify(true);
     advance(5000);
@@ -136,7 +219,7 @@ static void ota(void)
 
 static int publish(const char *const *packets, size_t count, bool history, uint32_t *mid)
 {
-    assert(history && !mid && count == 1 && strstr(packets[0], "O'Brien"));
+    assert(history && !mid && count == 2 && strstr(packets[0], "old") && strstr(packets[1], "O'Brien"));
     ++replays;
     return reject ? -1 : 0;
 }
@@ -153,14 +236,18 @@ static int rows(const char *sql)
 
 static void history(void)
 {
-    assert(history_service_start());
     assert(sqlite3_open("lora.db", &reader) == SQLITE_OK);
+    assert(sqlite3_exec(reader, "CREATE TABLE unup_packets(uid varchar(128),msg varchar(4000),up int,ts int8);"
+                       "INSERT INTO unup_packets VALUES('legacy','{\"data\":\"old\"}',0,1)",
+                       NULL, NULL, NULL) == SQLITE_OK);
+    assert(history_service_start());
+    assert(history_database_load_pending(NULL, -1) == -1);
     uplink_service_receive("{\"rxpk\":[{\"data\":\"QAAAAAAAAAAAAAA=\",\"name\":\"O'Brien\"}]}", false);
-    assert(rows("SELECT count(*) FROM unup_packets") == 1);
+    assert(rows("SELECT count(*) FROM unup_packets") == 2);
     advance(10000);
     reject = true;
     uplink_service_poll(now, publish);
-    assert(replays == 1 && rows("SELECT count(*) FROM unup_packets") == 1);
+    assert(replays == 1 && rows("SELECT count(*) FROM unup_packets") == 2);
     advance(10000);
     reject = false;
     uplink_service_poll(now, publish);
@@ -172,13 +259,15 @@ static void history(void)
     assert(!history_database_mark_uploaded("a", "{}"));
     assert(rows("SELECT count(*) FROM unup_packets WHERE uid='a'") == 1);
     sqlite3_close(reader);
-    puts("PASS ARM SQLite: offline insert, retry, deduplication, transaction rollback");
+    puts("PASS ARM SQLite: legacy database, offline insert, retry, transaction rollback");
 }
 
 int main(void)
 {
     assert(access("lora.db", F_OK) != 0 && access(file, F_OK) != 0);
     CUTaskInit();
+    assert(platform_topics_initialize("project", "gateway"));
+    check_transport();
     ota();
     history();
     return 0;

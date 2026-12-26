@@ -25,7 +25,8 @@ const char *platform_topic_name(platform_topic_t topic);
 /* Event strings are borrowed only for the synchronous callback. */
 void platform_decode_message(size_t subscription, const char *text,
                              void (*handle)(const platform_event_t *event));
-/* Encoders return owned strings. */
+/* Release encoder outputs with platform_message_release, not the caller's allocator. */
+void platform_message_release(char *payload);
 char *platform_encode_uplink(const char *const *packets, size_t count, bool history, uint32_t message_id);
 char *platform_encode_heartbeat(uint32_t message_id);
 char *platform_encode_response(const char *identifier, bool reboot);
