@@ -23,12 +23,22 @@ int lpf_main(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    /* Windows debug harness: inject one simulated radio uplink periodically. */
+    /* Windows debug harness: inject simulated radio uplinks and drain downlinks. */
+    uint64_t last_inject = 0;
     for (;;) {
-        CULog("recv: %s", RECV_CONTENT);
-        ++simulated_frames;
-        lora_forwarder_receive_uplink(RECV_CONTENT);
-        CUSleepMS(2000);
+        unsigned char frame[DOWNLINK_FRAME_CAPACITY];
+        int length = downlink_queue_pop(frame, sizeof(frame));
+        if (length > 4) {
+            CULog("tx: %s", (char *)frame + 4);
+        }
+        uint64_t now = CUTickMS();
+        if (now - last_inject >= 2000) {
+            last_inject = now;
+            CULog("recv: %s", RECV_CONTENT);
+            ++simulated_frames;
+            lora_forwarder_receive_uplink(RECV_CONTENT);
+        }
+        CUSleepMS(50);
     }
 }
 

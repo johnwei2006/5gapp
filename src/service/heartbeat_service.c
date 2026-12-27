@@ -35,10 +35,13 @@ bool heartbeat_service_poll(uint64_t now_ms, int (*send)(uint32_t *message_id))
             return false;
         }
     }
-    if (now_ms >= next_send_ms) {
+    if (!pending && now_ms >= next_send_ms) {
         next_send_ms = now_ms + interval_ms;
         pending = send(&pending_id) == 0;
-        deadline_ms = now_ms + HEARTBEAT_TIMEOUT_MS;
+        /* A short simulated interval still needs a bounded ACK window. */
+        uint32_t timeout_ms = interval_ms < HEARTBEAT_TIMEOUT_MS ?
+                              interval_ms : HEARTBEAT_TIMEOUT_MS;
+        deadline_ms = now_ms + timeout_ms;
     }
     return true;
 }

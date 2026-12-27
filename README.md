@@ -47,7 +47,7 @@ HAL 按原 SPI 版本从源码构建。仓库里的 HAL 目标文件和旧 Windo
 通过后，无参数运行 `./output/lora-gateway` 才会启动硬件与网络。检查模式不启动这些服务，也不改写配置。它检查下列应用字段，不检查转发器的全部板级参数：
 
 - `gwConf.projectid`、`gatewayid`、`serverAddress` 必填。网关 ID 为至多 16 位十六进制，可带 `0x`。MQTT 保留原文，射频协议使用低 32 位。客户端 ID 在内存生成，不再回写 JSON。
-- `keepaliveInterval`、`heartbeatInterval` 为 0–65535 的整数秒，运行时最低 60 秒。`enableGPS` 接受布尔值或 0/1，`fakeGPS` 为纬度、经度、海拔。
+- `keepaliveInterval`、`heartbeatInterval` 为 0–65535 的整数秒；`keepaliveInterval` 运行时最低 60 秒，Linux `heartbeatInterval` 运行时最低 180 秒（3×60 秒），Windows 模拟固定 20 秒。`enableGPS` 接受布尔值或 0/1，`fakeGPS` 为纬度、经度、海拔。
 - `SX130x_conf.radio_0.freq` 和 `radio_1.freq` 单位为 Hz，必须成对命中 [gateway_config.c](src/infrastructure/gateway_config.c) 的频组表；未知组合不再回退到第 0 组。
 - 可选的 `VERSION` 始终从工作目录读取。正常启动另需完整的 `gateway_conf`、射频配置、目标板设备节点及复位脚本。
 

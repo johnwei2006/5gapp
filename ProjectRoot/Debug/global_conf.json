@@ -113,7 +113,7 @@
         "serverAddress": "tcp://127.0.0.1:1883",
         "clientid": "102C53dd0022102040201",
         "keepaliveInterval": 60,
-        "heartbeatInterval": 60,
+        "heartbeatInterval": 180,
         "enableGPS": 0,
         "fakeGPS": [
             30.274150,

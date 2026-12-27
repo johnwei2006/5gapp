@@ -71,6 +71,7 @@ static bool enqueue_packet(char *packet, bool online)
         ++live.count;
         CULog("uplink add, queusize=%u", live.count);
     } else {
+        CULog("uplink archived while offline");
         archive(item);
         free(item->text);
         free(item);
@@ -92,6 +93,7 @@ bool uplink_service_acknowledge(uint32_t message_id)
         /* Zero is a valid MID. Never match a packet that hasn't been sent. */
         for (unsigned i = 0; i < item->sent; ++i) {
             if (item->message_ids[i] == message_id) {
+                CULog("uplink ack received, queusize=%u", live.count - 1);
                 discard(&live, item);
                 return true;
             }
@@ -111,6 +113,7 @@ bool uplink_service_poll(uint64_t now, publish_packets_t publish)
             continue;
         }
         if (item->attempts == UPLINK_ATTEMPTS) {
+            CULog("uplink retries exhausted; archived to history");
             archive(item);
             discard(&live, item);
             continue;

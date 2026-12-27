@@ -17,7 +17,7 @@
 
 #define RECONNECT_INTERVAL_MS 5000
 #define RECONNECT_LIMIT 48
-#define MIN_INTERVAL_SECONDS 60
+#define MIN_MQTT_KEEP_ALIVE_SECONDS 60
 
 /* Only the main loop can assign platform IDs or consume confirmations. */
 static uint32_t next_message_id, confirmed;
@@ -151,14 +151,15 @@ bool platform_session_start(void)
 #ifdef __WIN__
     heartbeat_service_initialize(CUTickMS(), SIMULATED_HEARTBEAT_INTERVAL_SECONDS);
 #else
-    heartbeat_service_initialize(CUTickMS(), config->heartbeat_seconds < MIN_INTERVAL_SECONDS ?
-                                 MIN_INTERVAL_SECONDS : config->heartbeat_seconds);
+    heartbeat_service_initialize(CUTickMS(),
+        config->heartbeat_seconds < MIN_PRODUCTION_HEARTBEAT_SECONDS ?
+        MIN_PRODUCTION_HEARTBEAT_SECONDS : config->heartbeat_seconds);
 #endif
     mqtt_client_config_t settings = {
         .address = config->server_address,
         .client_id = config->client_id,
-        .keep_alive_seconds = config->keep_alive_seconds < MIN_INTERVAL_SECONDS ?
-                              MIN_INTERVAL_SECONDS : config->keep_alive_seconds,
+        .keep_alive_seconds = config->keep_alive_seconds < MIN_MQTT_KEEP_ALIVE_SECONDS ?
+                              MIN_MQTT_KEEP_ALIVE_SECONDS : config->keep_alive_seconds,
         .will_topic = platform_topic_name(PLATFORM_STATUS),
         .will_payload = status_message("disconnect"),
         .subscriptions = subscriptions,
@@ -178,11 +179,15 @@ bool platform_session_poll(uint64_t now_ms)
     }
     if (state == MQTT_CONNECTED && !online) {
         if (send_message(PLATFORM_STATUS, status_message("connect"), 2, true)) {
-            return false;
+            CULog("Cannot publish gateway online status; retrying");
+            online = false;
+            return true;
         }
         attempts = 0;
+        online = true;
+    } else {
+        online = state == MQTT_CONNECTED;
     }
-    online = state == MQTT_CONNECTED;
     if (state == MQTT_OFFLINE && now_ms >= retry_at) {
         retry_at = now_ms + RECONNECT_INTERVAL_MS;
         if (++attempts > RECONNECT_LIMIT) {
@@ -196,7 +201,9 @@ bool platform_session_poll(uint64_t now_ms)
 #if ENABLE_GATEWAY_HEARTBEAT
     if (!heartbeat_service_poll(now_ms, send_heartbeat)) {
         CULog("Heartbeat response timeout");
+#ifndef __WIN__
         return false;
+#endif
     }
 #endif
     return true;

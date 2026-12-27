@@ -4,8 +4,9 @@
 #define ENABLE_GATEWAY_HEARTBEAT 1
 #define ENABLE_NTP_LOG 1
 
-/* Windows simulation keeps the legacy 5s heartbeat instead of the 60s production interval. */
-#define SIMULATED_HEARTBEAT_INTERVAL_SECONDS 5
+/* Windows simulation uses a fixed 20s heartbeat; Linux enforces a 3-minute interval. */
+#define SIMULATED_HEARTBEAT_INTERVAL_SECONDS 20
+#define MIN_PRODUCTION_HEARTBEAT_SECONDS (3 * 60)
 
 #define OTA_DOWNLOAD_TIMEOUT_MS 10000
 
