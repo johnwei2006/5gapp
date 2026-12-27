@@ -1,4 +1,4 @@
-#include "Config.h"
+#include "src/infrastructure/gateway_config.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,15 +14,15 @@ int main(int argc, char **argv)
 {
     assert(argc == 2);
     write_file("VERSION", "1.2.3\n");
-    assert(ConfigLoad(argv[1], "VERSION") == 0);
-    const ConfigInfo_t *cfg = ConfigGetInfo();
-    assert(strcmp(cfg->gatewayid_str, "102c53dd001") == 0);
-    assert(ConfigGetInfoGwId() == 0xc53dd001);
-    assert(strncmp(cfg->clientid, "102c53dd001example", strlen("102c53dd001example")) == 0);
+    assert(gateway_config_load(argv[1], "VERSION") == 0);
+    const gateway_config_t *cfg = gateway_config_get();
+    assert(strcmp(cfg->gateway_id_text, "102c53dd001") == 0);
+    assert(gateway_config_gateway_id() == 0xc53dd001);
+    assert(strncmp(cfg->client_id, "102c53dd001example", strlen("102c53dd001example")) == 0);
     assert(strcmp(cfg->version, "1.2.3") == 0);
-    assert(cfg->fakeGPS.lat == 31 && cfg->fakeGPS.lon == 121);
-    assert(cfg->heartbeatInterval == 120 && cfg->keepaliveInterval == 60);
-    assert(ConfigGetInfoFreqGroup() == 1 && GetInfoCtrChannelFreq() == 476700000);
+    assert(cfg->simulated_gps.latitude == 31 && cfg->simulated_gps.longitude == 121);
+    assert(cfg->heartbeat_seconds == 120 && cfg->keep_alive_seconds == 60);
+    assert(gateway_config_frequency_group() == 1 && gateway_config_control_frequency_hz() == 476700000);
 
     const char *bad[] = {
         "{}", "not json", "{} trailing", "{\"gwConf\":{}}",
@@ -38,17 +38,17 @@ int main(int argc, char **argv)
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
         write_file("bad.json", bad[i]);
-        assert(ConfigLoad("bad.json", "VERSION") != 0);
-        assert(strcmp(ConfigGetInfo()->projectid, "example") == 0);
-        assert(ConfigGetInfoFreqGroup() == 1);
+        assert(gateway_config_load("bad.json", "VERSION") != 0);
+        assert(strcmp(gateway_config_get()->project_id, "example") == 0);
+        assert(gateway_config_frequency_group() == 1);
     }
     write_file("VERSION", "123456789012345678901234");
-    assert(ConfigLoad(argv[1], "VERSION") != 0);
-    assert(strcmp(ConfigGetInfo()->version, "1.2.3") == 0);
+    assert(gateway_config_load(argv[1], "VERSION") != 0);
+    assert(strcmp(gateway_config_get()->version, "1.2.3") == 0);
     assert(unlink("VERSION") == 0);
     write_file("good.json", GW "\"gatewayid\":\"0xAB\"" RADIO);
-    assert(ConfigLoad("good.json", "VERSION") == 0);
-    assert(ConfigGetInfoGwId() == 0xab && ConfigGetInfoFreqGroup() == 0);
-    assert(ConfigGetInfo()->version[0] == '\0');
+    assert(gateway_config_load("good.json", "VERSION") == 0);
+    assert(gateway_config_gateway_id() == 0xab && gateway_config_frequency_group() == 0);
+    assert(gateway_config_get()->version[0] == '\0');
     puts("PASS config: identifiers, timing, GPS, frequencies, version, rollback");
 }

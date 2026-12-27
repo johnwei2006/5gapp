@@ -6,7 +6,7 @@
 #define M_OPTION_ENABLE_CSLOG           1
 
 /* Dynamic Memery Check*/
-#define EN_MEMERY_DEBUG                 1
+#define EN_MEMORY_DEBUG                 1
 
 /* APP TEST DEBUG*/
 #define  EN_APPTEST_DEBUG               0

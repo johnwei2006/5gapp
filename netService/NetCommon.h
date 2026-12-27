@@ -23,7 +23,7 @@
 #include <io.h>
 #endif
 #include "../Util/json.h"
-#include "../Config.h"
+#include "src/infrastructure/gateway_config.h"
 #include "../Util/CULog.h"
 #include "../Util/CUList.h"
 #include "../mqtt/MQTTAsync.h"

@@ -30,6 +30,5 @@
 #define LOGERR LOG
 #define MPRINTF  printf
 
-#define ARRAY_SZIE(x)  sizeof(x)/sizeof(x[0])
 
 #endif // !COMMON_H

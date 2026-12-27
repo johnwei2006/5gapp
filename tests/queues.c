@@ -1,11 +1,15 @@
 #include <assert.h>
+#include "src/service/heartbeat_service.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
-#include "CSLora.h"
-#include "Uplink.h"
+#include "src/transport/downlink_queue.h"
+#include "src/transport/lora_forwarder_adapter.h"
+#include "src/service/downlink_service.h"
+#include "src/protocol/lora_packet_codec.h"
+#include "src/service/uplink_service.h"
 #include "Util/CUTask.h"
-#include "netService/OtaFile.h"
+#include "src/infrastructure/firmware_file.h"
 #include "lora/lora_firmware.h"
 #include "Util/crclib/crc16.h"
 
@@ -13,44 +17,44 @@ const char *_CULogFile(const char *path) { return path; }
 
 static void check_downlink(void)
 {
-    unsigned char dst[CS_DOWNLINK_CAPACITY] = {0xaa};
-    assert(!CSLoraLPFAddTxpk(NULL));
-    assert(!CSLoraLPFAddTxpk("[]"));
-    assert(!CSLoraLPFAddTxpk("{\"prea\":8}}"));
-    assert(CSLoraLPFAddTxpk("{\"id\":1}"));
-    assert(CSLoraLPFAddTxpk("{\"id\":2}"));
-    assert(CSLoraLPFAddTxpk("{\"prea\":8}"));
-    assert(CSLoraLPFRecv(NULL, 1) == -1);
+    unsigned char dst[DOWNLINK_FRAME_CAPACITY] = {0xaa};
+    assert(!downlink_service_enqueue(NULL));
+    assert(!downlink_service_enqueue("[]"));
+    assert(!downlink_service_enqueue("{\"prea\":8}}"));
+    assert(downlink_service_enqueue("{\"id\":1}"));
+    assert(downlink_service_enqueue("{\"id\":2}"));
+    assert(downlink_service_enqueue("{\"prea\":8}"));
+    assert(downlink_queue_pop(NULL, 1) == -1);
     const char expected[] = "{\"txpk\":{\"prea\":8}}";
     int n = 4 + (int)strlen(expected);
-    assert(CSLoraLPFRecv(dst, n) == -1 && dst[0] == 0xaa);
-    assert(CSLoraLPFRecv(dst, n + 1) == n);
+    assert(downlink_queue_pop(dst, n) == -1 && dst[0] == 0xaa);
+    assert(downlink_queue_pop(dst, n + 1) == n);
     assert(memcmp(dst, "\x02\x00\x00\x03", 4) == 0);
     assert(strcmp((char *)dst + 4, expected) == 0);
     for (int i = 1; i <= 2; ++i) {
-        assert(CSLoraLPFRecv(dst, sizeof(dst)) > 0);
+        assert(downlink_queue_pop(dst, sizeof(dst)) > 0);
         char want[64];
         snprintf(want, sizeof(want), "{\"txpk\":{\"id\":%d}}", i);
         assert(!strcmp((char *)dst + 4, want));
     }
-    assert(CSLoraLPFRecv(dst, sizeof(dst)) == -1);
-    char big[CS_DOWNLINK_CAPACITY + 1];
+    assert(downlink_queue_pop(dst, sizeof(dst)) == -1);
+    char big[DOWNLINK_FRAME_CAPACITY + 1];
     memset(big, ' ', sizeof(big));
     memcpy(big, "{}", 2);
     big[sizeof(big)-1] = '\0';
-    assert(!CSLoraLPFAddTxpk(big));
-    for (unsigned i = 0; i < CS_DOWNLINK_LIMIT; ++i) {
-        assert(CSLoraLPFAddTxpk("{}"));
+    assert(!downlink_service_enqueue(big));
+    for (unsigned i = 0; i < DOWNLINK_QUEUE_LIMIT; ++i) {
+        assert(downlink_service_enqueue("{}"));
     }
-    assert(!CSLoraLPFAddTxpk("{}"));
-    for (unsigned i = 0; i < CS_DOWNLINK_LIMIT; ++i) {
-        assert(CSLoraLPFRecv(dst, sizeof(dst)) > 0);
+    assert(!downlink_service_enqueue("{}"));
+    for (unsigned i = 0; i < DOWNLINK_QUEUE_LIMIT; ++i) {
+        assert(downlink_queue_pop(dst, sizeof(dst)) > 0);
     }
-    assert(CSLoraDownCount() == CS_DOWNLINK_LIMIT + 3);
-    assert(!CSLoraMessageType("{}"));
-    assert(!CSLoraMessageType("{\"data\":\"QA==\"}"));
-    assert(!CSLoraMessageType("{\"data\":\"QAAAAAAAAAAAACA=\"}"));
-    assert(CSLoraMessageType("{\"data\":\"QAAAAAAAAAAAAAA=\"}") == WAVE_MESSAGE_UNCONFIRM);
+    assert(downlink_queue_delivered() == DOWNLINK_QUEUE_LIMIT + 3);
+    assert(!lora_packet_message_type("{}"));
+    assert(!lora_packet_message_type("{\"data\":\"QA==\"}"));
+    assert(!lora_packet_message_type("{\"data\":\"QAAAAAAAAAAAACA=\"}"));
+    assert(lora_packet_message_type("{\"data\":\"QAAAAAAAAAAAAAA=\"}") == WAVE_MESSAGE_UNCONFIRM);
     puts("PASS downlink: priority, FIFO, exact capacity, malformed data, queue cap");
 }
 
@@ -61,7 +65,7 @@ static void *produce(void *arg)
     for (int i = 0; i < PER_THREAD; ++i) {
         char packet[32];
         snprintf(packet, sizeof(packet), "{\"n\":%d}", base + i);
-        assert(CSLoraLPFAddTxpk(packet));
+        assert(downlink_service_enqueue(packet));
     }
     return NULL;
 }
@@ -80,7 +84,7 @@ static void concurrent(void)
     while (received < sizeof(seen)/sizeof(seen[0])) {
         unsigned char dst[128];
         assert(CUTickMS() - start < 5000);
-        if (CSLoraLPFRecv(dst, sizeof(dst)) > 0) {
+        if (downlink_queue_pop(dst, sizeof(dst)) > 0) {
             int id;
             assert(sscanf((char *)dst + 4, "{\"txpk\":{\"n\":%d}}", &id) == 1);
             assert(id >= 0 && id < 4 * PER_THREAD && !seen[id]);
@@ -95,56 +99,53 @@ static void concurrent(void)
 }
 
 static unsigned calls;
-static int publish(json_item_t *array, bool history, uint32_t *mid)
+static int publish(const char *const *packets, size_t count, bool history, uint32_t *mid)
 {
-    assert(!history && !strcmp(array->name, "rxpk"));
-    assert(json_item_get_subitem_count(array) == 1);
-    assert(json_item_get_subitem_by_index(array, 0)->type == JSON_OBJECT);
-    json_item_destroy(array);
+    assert(!history && count == 1 && lora_packet_is_valid(packets[0]));
     *mid = calls++;
     return 0;
 }
 
-static int reject(json_item_t *array, bool history, uint32_t *mid)
+static int reject(const char *const *packets, size_t count, bool history, uint32_t *mid)
 {
-    publish(array, history, mid);
+    publish(packets, count, history, mid);
     return -1;
 }
 
 static void check_uplink(void)
 {
     const char *pair = "{\"rxpk\":[{\"n\":1},{\"n\":2}]}";
-    UplinkInsert(pair, false);
-    UplinkInsert("{}", true);
-    UplinkInsert("{\"rxpk\":1}", true);
-    assert(UplinkPending() == 0);
-    UplinkInsert(pair, true);
-    assert(UplinkPending() == 2 && !UplinkAcknowledge(0));
-    assert(UplinkPoll(0, publish));
-    assert(UplinkAcknowledge(0) && UplinkPending() == 1);
-    assert(!UplinkAcknowledge(0));
-    assert(UplinkPoll(1, publish));
-    assert(!UplinkPoll(UPLINK_RETRY_MS, publish));
-    assert(UplinkPoll(1 + UPLINK_RETRY_MS, publish));
-    assert(UplinkAcknowledge(1) && !UplinkAcknowledge(2));
-    assert(UplinkPending() == 0 && calls == 3);
-    UplinkInsert(pair, true);
-    assert(!UplinkPoll(0, reject) && !UplinkAcknowledge(3));
-    assert(UplinkPoll(0, publish) && UplinkAcknowledge(4));
-    assert(UplinkPoll(2000, publish));
-    assert(UplinkPoll(4000, publish));
-    assert(!UplinkPoll(6000, publish) && UplinkPending() == 0);
+    uplink_service_receive(pair, false);
+    uplink_service_receive("{}", true);
+    uplink_service_receive("{\"rxpk\":1}", true);
+    assert(uplink_service_pending() == 0);
+    uplink_service_receive(pair, true);
+    assert(uplink_service_pending() == 2 && !uplink_service_acknowledge(0));
+    assert(uplink_service_poll(0, publish));
+    assert(uplink_service_acknowledge(0) && uplink_service_pending() == 1);
+    assert(!uplink_service_acknowledge(0));
+    assert(uplink_service_poll(1, publish));
+    assert(!uplink_service_poll(UPLINK_RETRY_MS, publish));
+    assert(uplink_service_poll(1 + UPLINK_RETRY_MS, publish));
+    assert(uplink_service_acknowledge(1) && !uplink_service_acknowledge(2));
+    assert(uplink_service_pending() == 0 && calls == 3);
+    uplink_service_receive(pair, true);
+    assert(!uplink_service_poll(0, reject) && !uplink_service_acknowledge(3));
+    assert(uplink_service_poll(0, publish) && uplink_service_acknowledge(4));
+    assert(uplink_service_poll(2000, publish));
+    assert(uplink_service_poll(4000, publish));
+    assert(!uplink_service_poll(6000, publish) && uplink_service_pending() == 0);
     char many[4096] = "{\"rxpk\":[";
     for (unsigned i = 0; i < 300; ++i) {
         strcat(many, i ? ",{\"n\":1}" : "{\"n\":1}");
     }
     strcat(many, "]}");
-    UplinkInsert(many, true);
-    assert(UplinkPending() == UPLINK_LIMIT);
+    uplink_service_receive(many, true);
+    assert(uplink_service_pending() == UPLINK_LIMIT);
     for (unsigned i = 0; i < UPLINK_LIMIT; ++i) {
-        assert(UplinkPoll(0, publish) && UplinkAcknowledge(calls - 1));
+        assert(uplink_service_poll(0, publish) && uplink_service_acknowledge(calls - 1));
     }
-    assert(!UplinkPending());
+    assert(!uplink_service_pending());
     puts("PASS uplink: offline, MID zero, late ACK, retries, rejected publish, 300-packet input");
 }
 
@@ -205,11 +206,11 @@ static void firmware(void)
 static void ota(void)
 {
     const char *expected = "900150983cd24fb0d6963f7d28e17f72";
-    assert(!OtaPath(99));
-    assert(OtaStore("sentinel", "abc", 3, expected) == 0);
-    assert(OtaStore("image", "abc", 3, expected) == 0);
-    assert(OtaStore("image", "xyz", 3, expected) != 0);
-    assert(OtaStore("missing/file", "abc", 3, expected) != 0);
+    assert(!firmware_file_path(99));
+    assert(firmware_file_store("sentinel", "abc", 3, expected) == 0);
+    assert(firmware_file_store("image", "abc", 3, expected) == 0);
+    assert(firmware_file_store("image", "xyz", 3, expected) != 0);
+    assert(firmware_file_store("missing/file", "abc", 3, expected) != 0);
     const char *paths[] = {"sentinel", "image"};
     for (size_t i = 0; i < 2; ++i) {
         char data[4] = {0};
@@ -220,8 +221,32 @@ static void ota(void)
     puts("PASS OTA staging: verified publish, rollback, unrelated file preserved");
 }
 
+static unsigned heartbeat_count;
+static int send_heartbeat(uint32_t *message_id)
+{
+    *message_id = heartbeat_count++;
+    return 0;
+}
+
+static void check_heartbeat(void)
+{
+    heartbeat_service_initialize(0, 60);
+    assert(heartbeat_service_poll(59999, send_heartbeat) && !heartbeat_count);
+    assert(heartbeat_service_poll(60000, send_heartbeat));
+    assert(!heartbeat_service_acknowledge(1));
+    assert(heartbeat_service_acknowledge(0) && !heartbeat_service_acknowledge(0));
+    for (int minute = 2; minute <= 5; ++minute) {
+        assert(heartbeat_service_poll(minute * 60000, send_heartbeat));
+        assert(heartbeat_service_poll(minute * 60000 + 8000, send_heartbeat) == (minute != 5));
+        assert(!heartbeat_service_acknowledge(minute - 1));
+    }
+    assert(heartbeat_count == 5);
+    puts("PASS heartbeat: interval, MID zero, duplicate and expired ACK, failure threshold");
+}
+
 int main(void)
 {
+    check_heartbeat();
     check_downlink();
     concurrent();
     check_uplink();

@@ -127,7 +127,7 @@ typedef struct MemItem_st
 static pthread_mutex_t s_memlistLock = PTHREAD_MUTEX_INITIALIZER;
 static MemItem_t s_memlist = {.next = &s_memlist, .prev = &s_memlist};
 
-#if EN_MEMERY_DEBUG > 0
+#if EN_MEMORY_DEBUG > 0
 #undef malloc
 #undef free
 

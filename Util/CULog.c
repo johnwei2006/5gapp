@@ -12,7 +12,7 @@
 
 #include <pthread.h>
 
-#include "../MonitoSoftService.h"
+#include "src/infrastructure/gateway_watchdog.h"
 
 #define SECONDS_OF_DAY         (60*60*24)
 
@@ -129,10 +129,10 @@ static void *logThread(void *p)
 
     printf("logThread start\n"); 
 
-    s_LogThreadWatchdog = MSServiceRegister(LOG_THREAD_WATCHDOG, THREAD_MAX_COUNT);
+    s_LogThreadWatchdog = gateway_watchdog_register(LOG_THREAD_WATCHDOG, THREAD_MAX_COUNT);
 
     while (1) {
-        MSFeedSoftWtdInform(s_LogThreadWatchdog);
+        gateway_watchdog_feed(s_LogThreadWatchdog);
 
         pthread_mutex_lock(&g_logItemListLock);
         item = CUListFirst(&g_logItemList);

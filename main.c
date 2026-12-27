@@ -8,10 +8,9 @@
  * 2021-3-11     XuHaiChun      add DBsql 
  */
 #include "Common.h"
-#include "Config.h"
-#include "DBService.h"
-#include "CoreService.h"
-#include "MonitoSoftService.h"
+#include "src/infrastructure/gateway_config.h"
+#include "src/application/gateway_application.h"
+#include "src/infrastructure/gateway_watchdog.h"
 
 #ifndef __WIN__
 #include <sys/resource.h>
@@ -19,8 +18,6 @@
 #if EN_APPTEST_DEBUG > 0
 #include "test/httptest.h"
 #endif
-
-static void* s_MainThreadWatchdog = NULL;
 
 extern int lpf_main(int argc, char **argv);
 
@@ -34,7 +31,7 @@ static void *packet_forwarder(void *unused)
     exit(status);
 }
 
-static void startLPF(void)
+static void start_packet_forwarder(void)
 {
     pthread_t pid;
  
@@ -53,31 +50,25 @@ int main(int argc, char **argv)
     }
 
     const char *path = argc == 3 ? argv[2] : "global_conf.json";
-    if (ConfigLoad(path, "VERSION") != 0) {
+    if (gateway_config_load(path, "VERSION") != 0) {
         return EXIT_FAILURE;
     }
     if (check) {
         printf("Gateway config OK: group=%u control_hz=%u\n",
-               ConfigGetInfoFreqGroup(), GetInfoCtrChannelFreq());
+               gateway_config_frequency_group(), gateway_config_control_frequency_hz());
         return EXIT_SUCCESS;
     }
     _CULogPrintf("(Build %s) \nAPP Version: %s\n",
-        __DATE__" "__TIME__, ConfigGetInfo()->version);
+        __DATE__" "__TIME__, gateway_config_get()->version);
 
     CUTaskInit();
-#if EN_HISTORY_SQLDB > 0
-    DBServiceInit();
-#endif
-    MSServiceInit();
-    CSStart();
+    if (!gateway_watchdog_initialize() || !gateway_application_start()) {
+        fprintf(stderr, "Cannot start gateway services\n");
+        return EXIT_FAILURE;
+    }
+    start_packet_forwarder();
 
-    startLPF();
-
-    CUSleepMS(1000);
-
-    while (1) {
-      
-        MSFeedSoftWtdInform(s_MainThreadWatchdog);
+    for (;;) {
         CUTaskHandle();
         CUSleepMS(1);
     }
