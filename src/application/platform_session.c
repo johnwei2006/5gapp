@@ -1,6 +1,11 @@
 #include "platform_session.h"
-#include "Common.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "Util/CULog.h"
 #include "src/infrastructure/gateway_config.h"
+#include "src/infrastructure/modem_info.h"
 #include "src/infrastructure/network_options.h"
 #include "src/protocol/platform_message_codec.h"
 #include "src/service/downlink_service.h"
@@ -19,12 +24,35 @@ static uint32_t next_message_id, confirmed;
 static bool online;
 static const char *subscriptions[PLATFORM_SUBSCRIPTION_COUNT];
 
+static const char *outgoing_description(platform_topic_t topic)
+{
+    switch (topic) {
+    case PLATFORM_STATUS:
+        return "gateway online message into cloud platform";
+    case PLATFORM_HEARTBEAT:
+        return "gateway confirm gw heartbeat keepalive message send into cloud platform";
+    case PLATFORM_RESPONSE:
+        return "gateway send response message into cloud platform";
+    case PLATFORM_UPLINK:
+        return "gateway send wait response uplink message into cloud platform";
+    case PLATFORM_HISTORY:
+        return "gateway send history uplink message into cloud platform";
+    case PLATFORM_GATEWAY_PROGRESS:
+    case PLATFORM_NODE_PROGRESS:
+        return "gateway send upgrade progress message into cloud platform";
+    default:
+        return "uplink message into cloud platform";
+    }
+}
+
 static int send_message(platform_topic_t topic, char *payload, int qos, bool retained)
 {
     if (!payload) {
-        LOGERR("Cannot encode platform message %u", topic);
+        CULog("Cannot encode platform message %u", topic);
         return -1;
     }
+    CULog("uplink msg = %s", payload);
+    CULog("%s", outgoing_description(topic));
     int result = mqtt_client_publish(platform_topic_name(topic), payload, qos, retained);
     platform_message_release(payload);
     return result;
@@ -35,26 +63,30 @@ static void handle_event(const platform_event_t *event)
     switch (event->topic) {
     case PLATFORM_ACKNOWLEDGEMENT:
     case PLATFORM_HEARTBEAT_ACKNOWLEDGEMENT:
-        if (!heartbeat_service_acknowledge(event->data.message_id) &&
-            uplink_service_acknowledge(event->data.message_id)) {
+        if (heartbeat_service_acknowledge(event->data.message_id)) {
+            CULog("event recv: heartbeat resp");
+        } else if (uplink_service_acknowledge(event->data.message_id)) {
             ++confirmed;
         }
         return;
     case PLATFORM_CONTROL:
     case PLATFORM_DOWNLINK:
+        CULog("event recv: downlink message");
         if (!downlink_service_enqueue(event->data.downlink)) {
-            LOGERR("Invalid downlink or queue full");
+            CULog("Invalid downlink or queue full");
             return;
         }
         break;
     case PLATFORM_GATEWAY_UPGRADE:
     case PLATFORM_NODE_UPGRADE:
+        CULog("event recv: upgrade notify");
         if (!firmware_upgrade_start(&event->data.upgrade)) {
-            LOGERR("Upgrade not accepted");
+            CULog("Upgrade not accepted");
             return;
         }
         break;
     case PLATFORM_REBOOT:
+        CULog("event recv: reboot notify");
         gateway_health_request_reboot();
         break;
     default:
@@ -72,7 +104,7 @@ void platform_session_receive(size_t subscription, const char *text)
 void platform_session_report(const char *identifier, const char *version, uint8_t type,
                              firmware_status_t status, const uint8_t *node_id, double progress)
 {
-    send_message(type == OTA_TYPE_GW_APP ? PLATFORM_GATEWAY_PROGRESS : PLATFORM_NODE_PROGRESS,
+    send_message(type == FIRMWARE_TYPE_GATEWAY_APP ? PLATFORM_GATEWAY_PROGRESS : PLATFORM_NODE_PROGRESS,
                  platform_encode_progress(identifier, version, type, status, node_id, progress), 0, false);
 }
 
@@ -93,17 +125,6 @@ static int send_heartbeat(uint32_t *message_id)
     return send_message(PLATFORM_HEARTBEAT, platform_encode_heartbeat(*message_id), 0, false);
 }
 
-static void read_modem_identifier(const char *path, char *value, size_t capacity)
-{
-    FILE *file = fopen(path, "r");
-    if (file) {
-        if (fgets(value, (int)capacity, file)) {
-            value[strcspn(value, "\r\n")] = '\0';
-        }
-        fclose(file);
-    }
-}
-
 static char *status_message(const char *status)
 {
     const gateway_config_t *config = gateway_config_get();
@@ -113,8 +134,8 @@ static char *status_message(const char *status)
     if (!localtime_r(&now, &local) || !strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", &local)) {
         return NULL;
     }
-    read_modem_identifier("./f03xx/imei", imei, sizeof(imei));
-    read_modem_identifier("./f03xx/iccid", iccid, sizeof(iccid));
+    modem_info_read_identity(MODEM_IDENTITY_IMEI_PATH, imei, sizeof(imei));
+    modem_info_read_identity(MODEM_IDENTITY_ICCID_PATH, iccid, sizeof(iccid));
     return platform_encode_status(status, timestamp, imei, iccid, config->frequency_group, config->version);
 }
 
@@ -127,8 +148,12 @@ bool platform_session_start(void)
     for (size_t index = 0; index < PLATFORM_SUBSCRIPTION_COUNT; ++index) {
         subscriptions[index] = platform_topic_name((platform_topic_t)index);
     }
+#ifdef __WIN__
+    heartbeat_service_initialize(CUTickMS(), SIMULATED_HEARTBEAT_INTERVAL_SECONDS);
+#else
     heartbeat_service_initialize(CUTickMS(), config->heartbeat_seconds < MIN_INTERVAL_SECONDS ?
                                  MIN_INTERVAL_SECONDS : config->heartbeat_seconds);
+#endif
     mqtt_client_config_t settings = {
         .address = config->server_address,
         .client_id = config->client_id,
@@ -165,12 +190,12 @@ bool platform_session_poll(uint64_t now_ms)
             attempts = 0;
         }
         if (!mqtt_client_connect()) {
-            LOGERR("Cannot start MQTT reconnect");
+            CULog("Cannot start MQTT reconnect");
         }
     }
-#if GW_HEARTBEAT_ENABLE
+#if ENABLE_GATEWAY_HEARTBEAT
     if (!heartbeat_service_poll(now_ms, send_heartbeat)) {
-        LOGERR("Heartbeat response timeout");
+        CULog("Heartbeat response timeout");
         return false;
     }
 #endif

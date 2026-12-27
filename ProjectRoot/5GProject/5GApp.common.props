@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <OutDir>$(SolutionDir)Debug\</OutDir>
+    <IntDir>$(SolutionDir)Intermediate\$(Configuration)\$(Platform)\</IntDir>
+    <TargetName>5GApp</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <LanguageStandard_C>stdc11</LanguageStandard_C>
+      <ForcedIncludeFiles>win32_compat.h</ForcedIncludeFiles>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <DisableSpecificWarnings>4996;4018;4244;4267;4389;4100;4127;4706;4505;4828</DisableSpecificWarnings>
+      <PreprocessorDefinitions>__WIN__;WIN32;_CRT_SECURE_NO_WARNINGS;_WINSOCK_DEPRECATED_NO_WARNINGS;HAVE_STRUCT_TIMESPEC;_CRT_NONSTDC_NO_DEPRECATE;ENABLE_HISTORY_SQLITE=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\Win32Compat;$(ProjectDir)pthread\include;$(ProjectDir)..\..;$(ProjectDir)..\..\Util;$(ProjectDir)..\..\Util\crclib;$(ProjectDir)..\..\mqtt;$(ProjectDir)..\..\lora_pkt_fwd\inc;$(ProjectDir)..\..\libtools\inc;$(ProjectDir)..\..\libhttp\inc;$(ProjectDir)..\..\sqlite;$(ProjectDir)..\..\lora;$(ProjectDir)..\..\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <SubSystem>Console</SubSystem>
+      <AdditionalDependencies>pthreadVC2.lib;ws2_32.lib;winhttp.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories Condition="'$(Platform)'=='Win32'">$(ProjectDir)pthread\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+    </Link>
+  </ItemDefinitionGroup>
+</Project>

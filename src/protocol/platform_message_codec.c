@@ -160,14 +160,14 @@ char *platform_encode_status(const char *status, const char *timestamp, const ch
 char *platform_encode_progress(const char *identifier, const char *version, uint8_t type,
                                firmware_status_t status, const uint8_t *node_id, double progress)
 {
-    bool gateway = type == OTA_TYPE_GW_APP;
+    bool gateway = type == FIRMWARE_TYPE_GATEWAY_APP;
     const char *code;
     switch (status) {
-    case OTA_STATUS_DOWNLOADING_FAILURE: code = DOWNLOAD_PKT_FAILURE; break;
-    case OTA_STATUS_DOWNLOAD_SUCCESS: code = DOWNLOAD_PACKET_SUCCESS; break;
-    case OTA_STATUS_UPGRADE_SUCCESS: code = DOWNLOAD_OTAA_UPDATE_SUCCESS; break;
-    case OTA_STATUS_UPGRADE_BUSY: code = DOWNLOAD_OTAA_BUSY; break;
-    default: code = DOWNLOAD_OTAA_UPDATE_FAILURE; break;
+    case FIRMWARE_STATUS_DOWNLOADING_FAILURE: code = FIRMWARE_STATUS_CODE_DOWNLOAD_FAILURE; break;
+    case FIRMWARE_STATUS_DOWNLOAD_SUCCESS: code = FIRMWARE_STATUS_CODE_DOWNLOAD_SUCCESS; break;
+    case FIRMWARE_STATUS_UPGRADE_SUCCESS: code = FIRMWARE_STATUS_CODE_UPGRADE_SUCCESS; break;
+    case FIRMWARE_STATUS_UPGRADE_BUSY: code = FIRMWARE_STATUS_CODE_UPGRADE_BUSY; break;
+    default: code = FIRMWARE_STATUS_CODE_UPGRADE_FAILURE; break;
     }
     json_item_t *json = json_item_create(JSON_OBJECT, NULL);
     json_item_add_subitem(json, J_CREATE_S(FIELD_COMMAND, COMMAND_UPGRADE_PROGRESS));
@@ -181,9 +181,9 @@ char *platform_encode_progress(const char *identifier, const char *version, uint
         snprintf(hex, sizeof(hex), "%02x%02x%02x%02x", id[0], id[1], id[2], id[3]);
         json_item_add_subitem(json, J_CREATE_S(FIELD_NODE_ID, hex));
     }
-    if (node_id || status == OTA_STATUS_UPGRADE_SUCCESS) {
+    if (node_id || status == FIRMWARE_STATUS_UPGRADE_SUCCESS) {
         char percent[16];
-        progress = status == OTA_STATUS_UPGRADE_SUCCESS ? 100.0 : progress;
+        progress = status == FIRMWARE_STATUS_UPGRADE_SUCCESS ? 100.0 : progress;
         snprintf(percent, sizeof(percent), "%.2f", progress);
         json_item_add_subitem(json, J_CREATE_S(FIELD_PERCENT, percent));
     }
@@ -203,7 +203,7 @@ static bool decode_upgrade(JSON_Object *object, bool node, platform_event_t *eve
         !url || !*url || !id || !*id || !md5 || strlen(md5) != 32 ||
         !transport || strcmp(transport, "http") ||
         json_value_get_type(json_object_get_value(object, FIELD_TYPE)) != JSONNumber ||
-        (node ? !IS_UPDATE_NODE_TYPE(type) : type != OTA_TYPE_GW_APP)) {
+        (node ? !FIRMWARE_TYPE_IS_NODE(type) : type != FIRMWARE_TYPE_GATEWAY_APP)) {
         return false;
     }
     ota.type = (firmware_type_t)type;

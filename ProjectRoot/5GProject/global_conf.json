@@ -1,0 +1,219 @@
+{
+    "SX130x_conf": {
+        "spidev_path": "\/dev\/spidev1.0",
+        "lorawan_public": false,
+        "clksrc": 0,
+        "antenna_gain": 0,
+        "full_duplex": false,
+        "precision_timestamp": {
+            "enable": false,
+            "max_ts_metrics": 255,
+            "nb_symbols": 1
+        },
+        "radio_0": {
+            "enable": true,
+            "type": "SX1250",
+            "single_input_mode": true,
+            "freq": 472200000,
+            "rssi_offset": -207,
+            "rssi_tcomp": {
+                "coeff_a": 0,
+                "coeff_b": 0,
+                "coeff_c": 20.410000,
+                "coeff_d": 2162.560000,
+                "coeff_e": 0
+            },
+            "tx_enable": true,
+            "tx_freq_min": 470000000,
+            "tx_freq_max": 510000000,
+            "tx_gain_lut": [
+                {
+                    "rf_power": -6,
+                    "pa_gain": 0,
+                    "pwr_idx": 0
+                },
+                {
+                    "rf_power": -3,
+                    "pa_gain": 0,
+                    "pwr_idx": 1
+                },
+                {
+                    "rf_power": 0,
+                    "pa_gain": 0,
+                    "pwr_idx": 2
+                },
+                {
+                    "rf_power": 3,
+                    "pa_gain": 1,
+                    "pwr_idx": 3
+                },
+                {
+                    "rf_power": 6,
+                    "pa_gain": 1,
+                    "pwr_idx": 4
+                },
+                {
+                    "rf_power": 10,
+                    "pa_gain": 1,
+                    "pwr_idx": 5
+                },
+                {
+                    "rf_power": 11,
+                    "pa_gain": 1,
+                    "pwr_idx": 6
+                },
+                {
+                    "rf_power": 12,
+                    "pa_gain": 2,
+                    "pwr_idx": 7
+                },
+                {
+                    "rf_power": 13,
+                    "pa_gain": 1,
+                    "pwr_idx": 8
+                },
+                {
+                    "rf_power": 14,
+                    "pa_gain": 2,
+                    "pwr_idx": 9
+                },
+                {
+                    "rf_power": 16,
+                    "pa_gain": 2,
+                    "pwr_idx": 10
+                },
+                {
+                    "rf_power": 20,
+                    "pa_gain": 3,
+                    "pwr_idx": 11
+                },
+                {
+                    "rf_power": 23,
+                    "pa_gain": 3,
+                    "pwr_idx": 12
+                },
+                {
+                    "rf_power": 25,
+                    "pa_gain": 3,
+                    "pwr_idx": 13
+                },
+                {
+                    "rf_power": 26,
+                    "pa_gain": 3,
+                    "pwr_idx": 14
+                },
+                {
+                    "rf_power": 27,
+                    "pa_gain": 3,
+                    "pwr_idx": 15
+                }
+            ]
+        },
+        "radio_1": {
+            "enable": true,
+            "type": "SX1250",
+            "single_input_mode": true,
+            "freq": 473000000,
+            "rssi_offset": -207,
+            "rssi_tcomp": {
+                "coeff_a": 0,
+                "coeff_b": 0,
+                "coeff_c": 20.410000,
+                "coeff_d": 2162.560000,
+                "coeff_e": 0
+            },
+            "tx_enable": false
+        },
+        "chan_multiSF_0": {
+            "enable": true,
+            "radio": 0,
+            "if": -300000
+        },
+        "chan_multiSF_1": {
+            "enable": true,
+            "radio": 0,
+            "if": -100000
+        },
+        "chan_multiSF_2": {
+            "enable": true,
+            "radio": 0,
+            "if": 100000
+        },
+        "chan_multiSF_3": {
+            "enable": true,
+            "radio": 0,
+            "if": 300000
+        },
+        "chan_multiSF_4": {
+            "enable": true,
+            "radio": 1,
+            "if": -300000
+        },
+        "chan_multiSF_5": {
+            "enable": true,
+            "radio": 1,
+            "if": -100000
+        },
+        "chan_multiSF_6": {
+            "enable": true,
+            "radio": 1,
+            "if": 100000
+        },
+        "chan_multiSF_7": {
+            "enable": true,
+            "radio": 1,
+            "if": 300000
+        },
+        "chan_Lora_std": {
+            "enable": false,
+            "radio": 1,
+            "if": -200000,
+            "bandwidth": 250000,
+            "spread_factor": 7,
+            "implicit_hdr": false,
+            "implicit_payload_length": 17,
+            "implicit_crc_en": false,
+            "implicit_coderate": 1
+        },
+        "chan_FSK": {
+            "enable": false,
+            "radio": 1,
+            "if": 300000,
+            "bandwidth": 125000,
+            "datarate": 50000
+        }
+    },
+    "gateway_conf": {
+        "gateway_ID": "fffedca6320e9516",
+        "server_address": "192.168.244.1",
+        "serv_port_up": 8080,
+        "serv_port_down": 8080,
+        "keepalive_interval": 10,
+        "stat_interval": 30,
+        "push_timeout_ms": 100,
+        "forward_crc_valid": true,
+        "forward_crc_error": false,
+        "forward_crc_disabled": false,
+        "beacon_period": 0,
+        "beacon_freq_hz": 869525000,
+        "beacon_datarate": 9,
+        "beacon_bw_hz": 125000,
+        "beacon_power": 14,
+        "beacon_infodesc": 0
+    },
+    "gwConf": {
+        "modelid": "ZCN000ZCG",
+        "deviceid": "200000000000209706",
+        "projectid": "21020402",
+        "gatewayid": "102C53dd002",
+        "serverAddress": "tcp:\/\/localhost:1883",
+        "clientid": "102C53dd00221020402209",
+        "keepaliveInterval": 10,
+        "enableGPS": 1,
+        "fakeGPS": [
+            1.100000,
+            1.200000,
+            1.300000
+        ]
+    }
+}

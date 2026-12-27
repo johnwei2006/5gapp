@@ -1,5 +1,5 @@
-#ifndef _HTTPMETHOD_H
-#define _HTTPMETHOD_H
+#ifndef HTTP_CLIENT_H
+#define HTTP_CLIENT_H
 #include "libhttp/inc/ghttp.h"
 #include "libhttp/inc/ghttp_constants.h"
 
@@ -8,9 +8,7 @@ typedef struct {
     char *savebuf;
     ghttp_request *request;
 }http_response_t;
-#ifndef __WIN__
-int http_download(const char *uri, const char *saveFileName);
+int http_download(const char *uri, const char *save_file_name);
 void *http_get(const char *url, const char *params, int timeout);
 void http_request_destroy(void *arg);
-#endif
-#endif//!@ _HTTPMETHOD_H
+#endif//!@ HTTP_CLIENT_H

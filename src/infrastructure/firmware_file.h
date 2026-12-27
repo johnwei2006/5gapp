@@ -1,5 +1,5 @@
-#ifndef OTA_FILE_H
-#define OTA_FILE_H
+#ifndef FIRMWARE_FILE_H
+#define FIRMWARE_FILE_H
 #include <stddef.h>
 
 const char *firmware_file_path(unsigned type);

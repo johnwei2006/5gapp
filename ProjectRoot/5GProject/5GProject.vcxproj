@@ -1,0 +1,184 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="14.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\..\main.c" />
+    <ClCompile Include="..\..\Lpfmain.c" />
+    <ClCompile Include="..\..\src\application\gateway_application.c" />
+    <ClCompile Include="..\..\src\application\platform_session.c" />
+    <ClCompile Include="..\..\src\infrastructure\firmware_download.c" />
+    <ClCompile Include="..\..\src\infrastructure\firmware_file.c" />
+    <ClCompile Include="..\..\src\infrastructure\gateway_config.c" />
+    <ClCompile Include="..\..\src\infrastructure\gateway_system.c" />
+    <ClCompile Include="..\..\src\infrastructure\gateway_watchdog.c" />
+    <ClCompile Include="..\..\src\infrastructure\http_client.c" />
+    <ClCompile Include="..\..\src\infrastructure\modem_info.c" />
+    <ClCompile Include="..\..\src\infrastructure\ntp_service.c" />
+    <ClCompile Include="..\..\src\protocol\lora_packet_codec.c" />
+    <ClCompile Include="..\..\src\protocol\platform_message_codec.c" />
+    <ClCompile Include="..\..\src\service\downlink_service.c" />
+    <ClCompile Include="..\..\src\service\firmware_upgrade_service.c" />
+    <ClCompile Include="..\..\src\service\gateway_health_service.c" />
+    <ClCompile Include="..\..\src\service\heartbeat_service.c" />
+    <ClCompile Include="..\..\src\service\history_service.c" />
+    <ClCompile Include="..\..\src\service\uplink_service.c" />
+    <ClCompile Include="..\..\src\storage\history_database.c" />
+    <ClCompile Include="..\..\src\transport\downlink_queue.c" />
+    <ClCompile Include="..\..\src\transport\lora_forwarder_adapter.c" />
+    <ClCompile Include="..\..\src\transport\mqtt_client.c" />
+    <ClCompile Include="..\..\Util\CommonUtil.c" />
+    <ClCompile Include="..\..\Util\CULog.c" />
+    <ClCompile Include="..\..\Util\CUTask.c" />
+    <ClCompile Include="..\..\Util\json.c" />
+    <ClCompile Include="..\..\Util\MD5.c" />
+    <ClCompile Include="..\..\Util\SoftdWdg.c" />
+    <ClCompile Include="..\..\Util\crclib\crc8.c" />
+    <ClCompile Include="..\..\Util\crclib\crc16.c" />
+    <ClCompile Include="..\..\lora\lora_firmware.c" />
+    <ClCompile Include="..\..\lora\lora_update.c" />
+    <ClCompile Include="..\..\lora\node.c" />
+    <ClCompile Include="..\..\lora_pkt_fwd\base64.c" />
+    <ClCompile Include="..\..\lora_pkt_fwd\parson.c" />
+    <ClCompile Include="..\..\mqtt\Clients.c" />
+    <ClCompile Include="..\..\mqtt\Heap.c" />
+    <ClCompile Include="..\..\mqtt\LinkedList.c" />
+    <ClCompile Include="..\..\mqtt\Log.c" />
+    <ClCompile Include="..\..\mqtt\Messages.c" />
+    <ClCompile Include="..\..\mqtt\MQTTAsync.c" />
+    <ClCompile Include="..\..\mqtt\MQTTPacket.c" />
+    <ClCompile Include="..\..\mqtt\MQTTPacketOut.c" />
+    <ClCompile Include="..\..\mqtt\MQTTPersistence.c" />
+    <ClCompile Include="..\..\mqtt\MQTTPersistenceDefault.c" />
+    <ClCompile Include="..\..\mqtt\MQTTProtocolClient.c" />
+    <ClCompile Include="..\..\mqtt\MQTTProtocolOut.c" />
+    <ClCompile Include="..\..\mqtt\Socket.c" />
+    <ClCompile Include="..\..\mqtt\SocketBuffer.c" />
+    <ClCompile Include="..\..\mqtt\SSLSocket.c" />
+    <ClCompile Include="..\..\mqtt\StackTrace.c" />
+    <ClCompile Include="..\..\mqtt\Thread.c" />
+    <ClCompile Include="..\..\mqtt\Tree.c" />
+    <ClCompile Include="..\..\mqtt\utf-8.c" />
+    <ClCompile Include="..\..\sqlite\sqlite3.c" />
+    <ClCompile Include="..\Win32Compat\http_client_win32.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\..\Common.h" />
+    <ClInclude Include="..\..\userOptions.h" />
+    <ClInclude Include="..\..\src\application\gateway_application.h" />
+    <ClInclude Include="..\..\src\application\platform_session.h" />
+    <ClInclude Include="..\..\src\infrastructure\firmware_download.h" />
+    <ClInclude Include="..\..\src\infrastructure\firmware_file.h" />
+    <ClInclude Include="..\..\src\infrastructure\gateway_config.h" />
+    <ClInclude Include="..\..\src\infrastructure\gateway_system.h" />
+    <ClInclude Include="..\..\src\infrastructure\gateway_watchdog.h" />
+    <ClInclude Include="..\..\src\infrastructure\http_client.h" />
+    <ClInclude Include="..\..\src\infrastructure\modem_info.h" />
+    <ClInclude Include="..\..\src\infrastructure\network_options.h" />
+    <ClInclude Include="..\..\src\infrastructure\ntp_service.h" />
+    <ClInclude Include="..\..\src\interface\firmware_request.h" />
+    <ClInclude Include="..\..\src\interface\history_repository.h" />
+    <ClInclude Include="..\..\src\interface\packet_batch.h" />
+    <ClInclude Include="..\..\src\interface\radio_frame.h" />
+    <ClInclude Include="..\..\src\protocol\lora_packet_codec.h" />
+    <ClInclude Include="..\..\src\protocol\platform_message_codec.h" />
+    <ClInclude Include="..\..\src\service\downlink_service.h" />
+    <ClInclude Include="..\..\src\service\firmware_upgrade_service.h" />
+    <ClInclude Include="..\..\src\service\gateway_health_service.h" />
+    <ClInclude Include="..\..\src\service\heartbeat_service.h" />
+    <ClInclude Include="..\..\src\service\history_service.h" />
+    <ClInclude Include="..\..\src\service\uplink_service.h" />
+    <ClInclude Include="..\..\src\transport\downlink_queue.h" />
+    <ClInclude Include="..\..\src\transport\lora_forwarder_adapter.h" />
+    <ClInclude Include="..\..\src\transport\mqtt_client.h" />
+    <ClInclude Include="..\..\Util\CUList.h" />
+    <ClInclude Include="..\..\Util\CULog.h" />
+    <ClInclude Include="..\..\Util\CUTask.h" />
+    <ClInclude Include="..\..\Util\CommonUtil.h" />
+    <ClInclude Include="..\..\Util\json.h" />
+    <ClInclude Include="..\..\Util\MD5.h" />
+    <ClInclude Include="..\..\Util\SoftdWdg.h" />
+    <ClInclude Include="..\..\Util\crclib\crc8.h" />
+    <ClInclude Include="..\..\Util\crclib\crc16.h" />
+    <ClInclude Include="..\..\lora\lora_firmware.h" />
+    <ClInclude Include="..\..\lora\lora_update.h" />
+    <ClInclude Include="..\..\lora\node.h" />
+    <ClInclude Include="..\..\lora_pkt_fwd\inc\base64.h" />
+    <ClInclude Include="..\..\lora_pkt_fwd\inc\parson.h" />
+    <ClInclude Include="..\..\libhttp\inc\ghttp.h" />
+    <ClInclude Include="..\..\libhttp\inc\ghttp_constants.h" />
+    <ClInclude Include="..\..\mqtt\MQTTAsync.h" />
+    <ClInclude Include="..\..\mqtt\MQTTClient.h" />
+    <ClInclude Include="..\..\mqtt\MQTTClientPersistence.h" />
+    <ClInclude Include="..\..\sqlite\sqlite3.h" />
+    <ClInclude Include="..\Win32Compat\win32_compat.h" />
+    <ClInclude Include="..\Win32Compat\unistd.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\Debug\global_conf.json" />
+    <None Include="..\Debug\VERSION" />
+    <None Include="5GApp.common.props" />
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{2C8D28F2-2236-4520-A159-DFA24BF38963}</ProjectGuid>
+    <RootNamespace>5GProject</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <CharacterSet>MultiByte</CharacterSet>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <CharacterSet>MultiByte</CharacterSet>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="$(ProjectDir)5GApp.common.props" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="$(ProjectDir)5GApp.common.props" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <ClCompile>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <Link>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+    </Link>
+  </ItemDefinitionGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

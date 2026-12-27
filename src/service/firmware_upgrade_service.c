@@ -17,7 +17,11 @@
 #include "src/protocol/lora_packet_codec.h"
 #include "src/infrastructure/network_options.h"
 #include "src/infrastructure/firmware_file.h"
-#include "Common.h"
+#include "src/infrastructure/gateway_system.h"
+#include <stdlib.h>
+#include <string.h>
+#include "Util/CULog.h"
+#include "Util/CUTask.h"
 #include "src/infrastructure/gateway_config.h"
 #include "Util/crclib/crc16.h"
 #include "Util/crclib/crc8.h"
@@ -27,7 +31,7 @@
 /* Main loop owns the state machine. The forwarder only reads pending under lock. */
 static firmware_report_t send_status;
 static char *active_identifier;
-static char active_version[VERSION_LEN_MAX];
+static char active_version[FIRMWARE_VERSION_LENGTH_MAX];
 static firmware_type_t active_type;
 static bool transferring;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -63,12 +67,12 @@ static void report_status(firmware_status_t status)
 static void download_complete(bool success)
 {
     if (!success) {
-        LOGERR("OTA download, write or checksum failed");
-        report_status(OTA_STATUS_DOWNLOADING_FAILURE);
+        CULog("OTA download, write or checksum failed");
+        report_status(FIRMWARE_STATUS_DOWNLOADING_FAILURE);
         set_busy(false);
         return;
     }
-    report_status(OTA_STATUS_DOWNLOAD_SUCCESS);
+    report_status(FIRMWARE_STATUS_DOWNLOAD_SUCCESS);
     CUTaskDelayDo(apply_firmware, 5000, NULL);
 }
 
@@ -76,7 +80,7 @@ static void download_complete(bool success)
 static void reject_version(void *unused)
 {
     (void)unused;
-    report_status(OTA_STATUS_UPGRADE_FAILURE);
+    report_status(FIRMWARE_STATUS_UPGRADE_FAILURE);
     set_busy(false);
 }
 
@@ -89,14 +93,14 @@ static void reject_download(void *unused)
 bool firmware_upgrade_start(const firmware_request_t *request)
 {
     if (firmware_upgrade_busy()) {
-        LOGERR("OTA already in progress");
+        CULog("OTA already in progress");
         return false;
     }
     char *identifier = CUStringDup(request->firmware.message_id);
     if (!identifier) {
         return false;
     }
-    if (request->type != OTA_TYPE_GW_APP) {
+    if (request->type != FIRMWARE_TYPE_GATEWAY_APP) {
         Node_ClearList();
         for (size_t index = 0; index < request->node_count; ++index) {
             if (!Node_Add2List(request->node_ids[index])) {
@@ -110,12 +114,12 @@ bool firmware_upgrade_start(const firmware_request_t *request)
     active_identifier = identifier;
     active_type = request->type;
     memcpy(active_version, request->version, sizeof(active_version));
-    if (active_type != OTA_TYPE_GW_APP) {
+    if (active_type != FIRMWARE_TYPE_GATEWAY_APP) {
         LORA_UpdateSetNodeVersion(active_version, NULL);
         LORA_UpdateSetNodeType(active_type);
     }
     set_busy(true);
-    if (active_type == OTA_TYPE_GW_APP && !strcmp(active_version, gateway_config_get()->version)) {
+    if (active_type == FIRMWARE_TYPE_GATEWAY_APP && !strcmp(active_version, gateway_config_get()->version)) {
         CUTaskDelayDo(reject_version, 0, NULL);
     } else if (!firmware_download_start(request, download_complete)) {
         CUTaskDelayDo(reject_download, 0, NULL);
@@ -161,7 +165,7 @@ static void process_reply(void *argument)
     gateway_health_radio_activity();
     if (state == LORA_NODE_RESP_STATE_LAST_VERSION ||
         (state == LORA_NODE_RESP_STATE_SAVE_OK && node->nowPkt == 0 && crc_pulled)) {
-        finish_node(OTA_STATUS_UPGRADE_SUCCESS);
+        finish_node(FIRMWARE_STATUS_UPGRADE_SUCCESS);
     } else if (state == LORA_NODE_RESP_STATE_SAVE_OK) {
         /* downlink_frame_t zero requests the CRC frame; it isn't itself a success ACK. */
         if (!node->nowPkt && crc_receipt) {
@@ -169,7 +173,7 @@ static void process_reply(void *argument)
         }
         if (node->nowPkt != 0) {
             crc_receipt = 0;
-            report_status(OTA_STATUS_UPGRADE_BUSY);
+            report_status(FIRMWARE_STATUS_UPGRADE_BUSY);
         }
         if (node->nowPkt != previous) {
             attempts = 0;
@@ -188,7 +192,7 @@ bool firmware_upgrade_receive_reply(uint8_t *payload, uint16_t length)
     }
     node_reply_t *reply = malloc(sizeof(*reply) + length);
     if (!reply) {
-        LOGERR("Cannot allocate OTA response");
+        CULog("Cannot allocate OTA response");
         return false;
     }
     /* Capture at receive time, not later when the main loop runs. */
@@ -214,11 +218,11 @@ static void poll_node(void *unused)
     if (++attempts > LORA_UPDATE_SEND_REPEAT || !size ||
         !lora_packet_encode_upgrade(packet, sizeof(packet), payload, size,
                                     gateway_config_control_frequency_hz(), preamble)) {
-        finish_node(OTA_STATUS_UPGRADE_FAILURE);
+        finish_node(FIRMWARE_STATUS_UPGRADE_FAILURE);
         return;
     }
     if (!downlink_service_enqueue_tracked(packet, node->nowPkt ? NULL : &crc_receipt)) {
-        LOGERR("Cannot enqueue OTA packet");
+        CULog("Cannot enqueue OTA packet");
     }
     next_send = CUTickMS() + LORA_UPDATE_SEND_SECOND;
 }
@@ -227,9 +231,9 @@ static void apply_firmware(void *argument)
 {
     (void)argument;
     firmware_type_t type = active_type;
-    if (type == OTA_TYPE_GW_APP) {
-        int rc = system("/home/shell/do_ota.sh " OTA_TMP_FILE);
-        report_status(rc == 0 ? OTA_STATUS_UPGRADE_SUCCESS : OTA_STATUS_UPGRADE_FAILURE);
+    if (type == FIRMWARE_TYPE_GATEWAY_APP) {
+        report_status(gateway_system_apply_firmware() ?
+                      FIRMWARE_STATUS_UPGRADE_SUCCESS : FIRMWARE_STATUS_UPGRADE_FAILURE);
     } else if (LORA_FirmwareOpen(firmware_file_path(type)) && LORA_UpdateSetFirstNode()) {
         transferring = true;
         attempts = 0;
@@ -238,7 +242,7 @@ static void apply_firmware(void *argument)
     } else {
         transferring = false;
         LORA_FirmwareClose();
-        report_status(OTA_STATUS_UPGRADE_FAILURE);
+        report_status(FIRMWARE_STATUS_UPGRADE_FAILURE);
     }
     set_busy(false);
 }
@@ -250,7 +254,7 @@ bool firmware_upgrade_initialize(firmware_report_t report)
     crc16_table_init();
     CUTask_t *task = CUTaskCreate(poll_node, 5, 1, NULL, CU_PRIORITYLOW);
     if (!task) {
-        LOGERR("Cannot create node OTA task");
+        CULog("Cannot create node OTA task");
         return false;
     }
     CUTaskSchdule(task);

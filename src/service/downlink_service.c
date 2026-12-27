@@ -18,6 +18,6 @@ bool downlink_service_enqueue_tracked(const char *packet, uint64_t *receipt)
     if (!length) {
         return false;
     }
-    bool priority = EN_ACT_PRIORITY && preamble == ACTWAVE_PREAMBLE;
+    bool priority = ENABLE_ACTWAVE_PRIORITY && preamble == ACTWAVE_PREAMBLE;
     return downlink_queue_push(frame, length, priority, receipt);
 }

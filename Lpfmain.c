@@ -7,40 +7,38 @@
  * 2021-1-16     XuHaiChun      the first version
  * 2021-5-06     XuHaiChun      add memery debug switch
  */
-#include "Common.h"
+#include "Util/CommonUtil.h"
+#include "Util/CULog.h"
 #include "src/transport/downlink_queue.h"
 #include "src/transport/lora_forwarder_adapter.h"
-#include "userOptions.h"
 
 #define RECV_CONTENT  "{\"rxpk\":[{\"jver\":1,\"tmst\":4077277,\"chan\":4,\"rfch\":1,\"freq\":473.200000,\"mid\":8,\"stat\":1,\"modu\":\"LORA\",\"datr\":\"SF7BW125\",\"codr\":\"4/5\",\"rssis\":-96,\"lsnr\":12.5,\"foff\":297,\"rssi\":-96,\"size\":22, \"data\":\"QCcAAALzxT3QAQUUhQAAABN9CRUEACL/mfgBQYBB0gJCA91yA0PFAAAD\"}]}"
 
 #ifdef __WIN__
 
-void* lpf_main(void* arg)
+static int simulated_frames;
+
+int lpf_main(int argc, char **argv)
 {
-    uint64_t lastSendTime = 0;
+    (void)argc;
+    (void)argv;
 
-    while (1)
-    {
-        if (CUTickMS() - lastSendTime > 200)
-        {
-            lastSendTime = CUTickMS();
-         
-#if EN_MEMORY_DEBUG > 0
-            lora_forwarder_receive_uplink(RECV_CONTENT);
-         //  CUMemPrint();
-#endif
-        }
-
-
+    /* Windows debug harness: inject one simulated radio uplink periodically. */
+    for (;;) {
+        CULog("recv: %s", RECV_CONTENT);
+        ++simulated_frames;
+        lora_forwarder_receive_uplink(RECV_CONTENT);
         CUSleepMS(2000);
-
     }
 }
 
-void lora_forwarder_get_counters(int* rxnb, int* rxok, int* txok)
+void lora_forwarder_get_counters(int *received_count, int *valid_count, int *transmitted_count, int *invalid_count, int *unchecked_count)
 {
-    
+    if (received_count) *received_count = simulated_frames;
+    if (valid_count) *valid_count = simulated_frames;
+    if (transmitted_count) *transmitted_count = 0;
+    if (invalid_count) *invalid_count = 0;
+    if (unchecked_count) *unchecked_count = 0;
 }
 
 #endif

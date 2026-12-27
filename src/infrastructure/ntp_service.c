@@ -8,7 +8,12 @@
  * 2021-5-14     XuZhenXing     Update Initial NTP server
  */
 
-#include "Common.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+#include "Util/CULog.h"
+#include "src/infrastructure/network_options.h"
 #include "src/infrastructure/ntp_service.h"
 #if __WIN__
 #include <winsock2.h>
@@ -24,30 +29,30 @@
 #include <time.h>
 
 #define     NTP_PORT               123
-#define     NTP_PCK_LEN            48
+#define     NTP_PACKET_LENGTH            48
 #define     NTP_TIME_PORT          37
 
 //#define     NTP_SERVER_IP         "114.118.7.163"
 //#define     NTP_SERVER_IP         "192.168.244.1"
 #define     NTP_SERVER_IP        "ntp.aliyun.com"
-#define     NTP_PORT_STRING        "123"
-#define     NTP_NTPV1              "NTP/V1"
-#define     NTP_NTPV2              "NTP/V2"
-#define     NTP_NTPV3              "NTP/V3"
-#define     NTP_NTPV4              "NTP/V4"
-#define     NTP_TIME               "TIME/UDP"
-#define     NTP_SYNC_DEFAULT_CYCLE (60000) /*Default ntp sync cyce 1min*/
+#define     NTP_SERVICE_PORT        "123"
+#define     NTP_PROTOCOL_VERSION_1              "NTP/V1"
+#define     NTP_PROTOCOL_VERSION_2              "NTP/V2"
+#define     NTP_PROTOCOL_VERSION_3              "NTP/V3"
+#define     NTP_PROTOCOL_VERSION_4              "NTP/V4"
+#define     NTP_TIME_PROTOCOL               "TIME/UDP"
+#define     NTP_SYNC_INTERVAL_MS (60000) /*Default ntp sync cyce 1min*/
 
-#define     LI           0
-#define     VN           3
-#define     MODE         3
-#define     STRATUM      0
-#define     POLL         4
-#define     PREC        -6
+#define     NTP_LEAP_INDICATOR           0
+#define     NTP_VERSION_NUMBER           3
+#define     NTP_MODE         3
+#define     NTP_STRATUM      0
+#define     NTP_POLL         4
+#define     NTP_PRECISION        -6
 #define     JAN_1970    0x83aa7e80  /* 1900Äê¡«1970 Sec */
 
-#define NTPFRAC(x)     (4294 * (x) + ((1981 * (x)) >> 11))
-#define USEC(x)        (((x) >> 12) - 759 * ((((x) >> 10) + 32768) >> 16))
+#define NTP_FRACTION(x)     (4294 * (x) + ((1981 * (x)) >> 11))
+#define NTP_MICROSECONDS(x)        (((x) >> 12) - 759 * ((((x) >> 10) + 32768) >> 16))
 
 typedef struct _ntp_time
 {
@@ -83,20 +88,20 @@ static int construct_packet(char* packet)
     long tmp_wrd;
     int port;
     time_t timer;
-    strcpy(s_protocol, NTP_NTPV2);
+    strcpy(s_protocol, NTP_PROTOCOL_VERSION_2);
 
     /*protocal version*/
 
-    if (!strcmp(s_protocol, NTP_NTPV1) || !strcmp(s_protocol, NTP_NTPV2)
-        || !strcmp(s_protocol, NTP_NTPV3) || !strcmp(s_protocol, NTP_NTPV4))
+    if (!strcmp(s_protocol, NTP_PROTOCOL_VERSION_1) || !strcmp(s_protocol, NTP_PROTOCOL_VERSION_2)
+        || !strcmp(s_protocol, NTP_PROTOCOL_VERSION_3) || !strcmp(s_protocol, NTP_PROTOCOL_VERSION_4))
     {
-        memset(packet, 0, NTP_PCK_LEN);
+        memset(packet, 0, NTP_PACKET_LENGTH);
         port = NTP_PORT;
 
         version = s_protocol[6] - 0x30;
-        tmp_wrd = htonl((LI << 30) | (version << 27)
+        tmp_wrd = htonl((NTP_LEAP_INDICATOR << 30) | (version << 27)
 
-            | (MODE << 24) | (STRATUM << 16) | (POLL << 8) | (PREC & 0xff));
+            | (NTP_MODE << 24) | (NTP_STRATUM << 16) | (NTP_POLL << 8) | (NTP_PRECISION & 0xff));
 
         memcpy(packet, &tmp_wrd, sizeof(tmp_wrd));
 
@@ -110,12 +115,12 @@ static int construct_packet(char* packet)
         tmp_wrd = htonl(JAN_1970 + (long)timer);
         memcpy(&packet[40], &tmp_wrd, sizeof(tmp_wrd));
         /*set Transmit Timestamp fine*/
-        tmp_wrd = htonl((long)NTPFRAC(timer));
+        tmp_wrd = htonl((long)NTP_FRACTION(timer));
         memcpy(&packet[44], &tmp_wrd, sizeof(tmp_wrd));
 
-        return NTP_PCK_LEN;
+        return NTP_PACKET_LENGTH;
     }
-    else if (!strcmp(s_protocol, NTP_TIME))/* "TIME/UDP" */
+    else if (!strcmp(s_protocol, NTP_TIME_PROTOCOL))/* "TIME/UDP" */
     {
         port = NTP_TIME_PORT;
         memset(packet, 0, 4);
@@ -127,20 +132,23 @@ static int construct_packet(char* packet)
 
 static int set_local_time(struct ntp_packet* pnew_time_packet)
 {
-    char   time_str[128];
-    char*  time_out;
     struct timeval tv;
 
     tv.tv_sec = pnew_time_packet->transmit_timestamp.coarse - JAN_1970;
-    tv.tv_usec = USEC(pnew_time_packet->transmit_timestamp.fine);
+    tv.tv_usec = NTP_MICROSECONDS(pnew_time_packet->transmit_timestamp.fine);
 
 #if __WIN__
-
+    (void)tv;
 #else
-    time_out = get_local_time(time_str, sizeof(time_str) - 1, &tv);
-#if GW_NET_ENABLE_LOG > 1
-    CULog("ntp sync localtime %s", time_out);
+    {
+        char time_str[128];
+        const char *time_out = get_local_time(time_str, sizeof(time_str) - 1, &tv);
+#if ENABLE_NTP_LOG
+        CULog("ntp sync localtime %s", time_out);
+#else
+        (void)time_out;
 #endif
+    }
     return settimeofday(&tv, NULL);
 #endif
     return 1;
@@ -151,7 +159,7 @@ static int get_ntp_time(int sockfd, struct addrinfo* addr, struct ntp_packet* re
     fd_set pending_data;
 
     struct timeval block_time;
-    unsigned char data[NTP_PCK_LEN * 8];
+    unsigned char data[NTP_PACKET_LENGTH * 8];
 
     int  packet_len, data_len = addr->ai_addrlen, count = 0, result;
 
@@ -186,17 +194,17 @@ static int get_ntp_time(int sockfd, struct addrinfo* addr, struct ntp_packet* re
 
     if (select(sockfd + 1, &pending_data, NULL, NULL, &block_time) > 0)
     {
-        if ((count = recvfrom(sockfd, data, NTP_PCK_LEN * 8, 0, addr->ai_addr, &data_len)) < 0)
+        if ((count = recvfrom(sockfd, data, NTP_PACKET_LENGTH * 8, 0, addr->ai_addr, &data_len)) < 0)
         {
             perror("recvfrom");
             return 0;
         }
-        if (s_protocol == NTP_TIME)
+        if (s_protocol == NTP_TIME_PROTOCOL)
         {
             memcpy(&ret_time->transmit_timestamp, data, 4);
             return 1;
         }
-        else if (count < NTP_PCK_LEN)
+        else if (count < NTP_PACKET_LENGTH)
         {
             return 0;
         }
@@ -253,10 +261,10 @@ static void ntp_socket_create(void) {
     hints.ai_flags = AI_PASSIVE;
     hints.ai_protocol = IPPROTO_UDP;
 
-    rc = getaddrinfo(NTP_SERVER_IP, NTP_PORT_STRING, &hints, &s_addrinfo);
+    rc = getaddrinfo(NTP_SERVER_IP, NTP_SERVICE_PORT, &hints, &s_addrinfo);
 
     if (rc != 0) {
-        LOGERR("NTP lookup failed: %d", rc);
+        CULog("NTP lookup failed: %d", rc);
         s_addrinfo = NULL;
         return;
     }
@@ -268,7 +276,7 @@ static void ntp_socket_create(void) {
         if (s_sockfd < 0)
         {
 
-            LOGERR("Ntp socket create fail!!!");
+            CULog("Ntp socket create fail!!!");
 
             ntp_socket_closed();
         }
@@ -284,7 +292,7 @@ static void synchronize_clock(void)
     ntp_socket_create();
     if (s_sockfd >= 0 && s_addrinfo && get_ntp_time(s_sockfd, s_addrinfo, &packet)) {
         if (set_local_time(&packet)) {
-            LOGERR("NTP clock update failed");
+            CULog("NTP clock update failed");
         }
     }
     ntp_socket_closed();
@@ -296,7 +304,7 @@ static void *synchronize_periodically(void *unused)
 {
     (void)unused;
     for (;;) {
-        CUSleepMS(NTP_SYNC_DEFAULT_CYCLE);
+        CUSleepMS(NTP_SYNC_INTERVAL_MS);
         synchronize_clock();
     }
     return NULL;

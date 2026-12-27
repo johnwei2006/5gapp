@@ -226,7 +226,7 @@ static int is_decimal(const char *string, size_t length) {
 }
 
 static char * read_file(const char * filename) {
-    FILE *fp = fopen(filename, "r");
+    FILE *fp = fopen(filename, "rb");
     size_t file_size;
     long pos;
     char *file_contents;

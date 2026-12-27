@@ -45,8 +45,8 @@ uint8_t lora_packet_message_type(const char *message)
         if (n <= 344 && (body == n || (n % 4 == 0 && n - body <= 2 &&
                                       strspn(data + body, "=") == n - body)) &&
             b64_to_bin(data, (int)n, payload, sizeof(payload)) >= 11 &&
-            payload[0] == WAVE_MESSAGE_UNCONFIRM && !(payload[10] & 0x20)) {
-            type = WAVE_MESSAGE_UNCONFIRM;
+            payload[0] == WAVE_MESSAGE_UNCONFIRMED && !(payload[10] & 0x20)) {
+            type = WAVE_MESSAGE_UNCONFIRMED;
         }
     }
     json_value_free(root);

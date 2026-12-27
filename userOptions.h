@@ -1,31 +1,19 @@
 #ifndef USER_OPTIONS_H
 #define USER_OPTIONS_H
 
-/* Log Switch */
-#define M_OPTION_ENABLE_LOG             1
-#define M_OPTION_ENABLE_CSLOG           1
+/* Log switch used by legacy Util modules. */
+#define ENABLE_UTIL_LOG 1
 
-/* Dynamic Memery Check*/
-#define EN_MEMORY_DEBUG                 1
+/* Dynamic memory check. */
+#define ENABLE_MEMORY_DEBUG 1
 
-/* APP TEST DEBUG*/
-#define  EN_APPTEST_DEBUG               0
-/*ActWave insert queue highest priority switch enable */
-#define  EN_ACT_PRIORITY                1
-#ifndef EN_HISTORY_SQLDB
-#define EN_HISTORY_SQLDB 0
+/* Control packets with ActWave preamble take priority in the downlink queue. */
+#define ENABLE_ACTWAVE_PRIORITY 1
+
+#ifndef ENABLE_HISTORY_SQLITE
+#define ENABLE_HISTORY_SQLITE 0
 #endif
 
-#define MFILE ""
-#define mprintf _CULogPrintf
-#define mlog CULog
+#define SOFTWARE_WATCHDOG_TIMEOUT_MS 1000
 
-#ifdef __WIN__
-#define __mpacked 
 #endif
-
-#define  DEF_OTAA_MAXCNT      5
-#define  DEF_SX1302_RESET     "/home/reset_lgw.sh start"
-#define  DEF_SOFTWDT_TIMEOUT  1000  //unit ms
-
-#endif // !USER_OPTIONS_H

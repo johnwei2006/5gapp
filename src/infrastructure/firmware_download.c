@@ -24,7 +24,7 @@ static void deliver_result(void *argument)
 static void *download(void *argument)
 {
     download_job_t *job = argument;
-    http_response_t *response = http_get(job->url, NULL, DOWNLOAD_OTAA_TIMEOUT);
+    http_response_t *response = http_get(job->url, NULL, OTA_DOWNLOAD_TIMEOUT_MS);
     job->success = response && response->len > 0 &&
                    firmware_file_store(firmware_file_path(job->type), response->savebuf, (size_t)response->len,
                             job->checksum) == 0;

@@ -15,7 +15,7 @@ static uint64_t retry_at;
 
 bool history_service_archive(const char *identifier, const char *message)
 {
-    return lora_packet_message_type(message) != WAVE_MESSAGE_UNCONFIRM ||
+    return lora_packet_message_type(message) != WAVE_MESSAGE_UNCONFIRMED ||
            history_database_insert_pending(identifier, message);
 }
 

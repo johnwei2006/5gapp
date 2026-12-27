@@ -2,6 +2,7 @@
  * License-Identifier: KebaiGateway_1.0 */
 #include "mqtt_client.h"
 #include "mqtt/MQTTAsync.h"
+#include "Util/CULog.h"
 #include "Util/CUTask.h"
 #include <pthread.h>
 #include <limits.h>
@@ -114,6 +115,7 @@ static void subscribed(void *context, MQTTAsync_successData *response)
         subscription_failed(context, NULL);
         return;
     }
+    CULog("Subscribe Server downlink option successed");
     pthread_mutex_lock(&lock);
     if (state == MQTT_CONNECTING && pending_subscriptions && !--pending_subscriptions) {
         state = MQTT_CONNECTED;
@@ -124,6 +126,7 @@ static void subscribed(void *context, MQTTAsync_successData *response)
 static void connected(void *context, MQTTAsync_successData *response)
 {
     (void)response;
+    CULog("Successful connection");
     pthread_mutex_lock(&lock);
     subscription_deadline_ms = CUTickMS() + SUBSCRIPTION_TIMEOUT_MS;
     pthread_mutex_unlock(&lock);
@@ -135,6 +138,7 @@ static void connected(void *context, MQTTAsync_successData *response)
             subscription_failed(context, NULL);
             break;
         }
+        CULog("Subscribe Server downlink option: %s", settings.subscriptions[index]);
     }
 }
 

@@ -6,9 +6,11 @@
  * Date          Author         Notes
  * 2021-4-1     XuHaiChun      the first version
  */
-#include "Common.h"
+#include <pthread.h>
 #include "userOptions.h"
-#include "./Util/SoftdWdg.h"
+#include "Util/CULog.h"
+#include "Util/CUTask.h"
+#include "Util/SoftdWdg.h"
 #include "src/infrastructure/gateway_watchdog.h"
 
 static bool gpio_level;
@@ -19,11 +21,11 @@ static void *watchdog_scan(void *unused)
     uint64_t last_scan_ms = CUTickMS();
     for (;;) {
         uint64_t now_ms = CUTickMS();
-        if (now_ms - last_scan_ms > DEF_SOFTWDT_TIMEOUT) {
+        if (now_ms - last_scan_ms > SOFTWARE_WATCHDOG_TIMEOUT_MS) {
             last_scan_ms = now_ms;
             SOFT_WDG_Scan();
         }
-        CUSleepMS(SCAN_DELAY_MS);
+        CUSleepMS(WATCHDOG_SCAN_INTERVAL_MS);
     }
     return NULL;
 }
@@ -56,13 +58,13 @@ bool gateway_watchdog_initialize(void)
 #endif
     pthread_t worker;
     if (pthread_create(&worker, NULL, watchdog_scan, NULL) != 0) {
-        LOGERR("Cannot start watchdog scan");
+        CULog("Cannot start watchdog scan");
         return false;
     }
     pthread_detach(worker);
     CUTask_t *task = CUTaskCreate(watchdog_toggle_gpio, 2000, 1, NULL, CU_PRIORITYLOW);
     if (!task) {
-        LOGERR("Cannot schedule watchdog");
+        CULog("Cannot schedule watchdog");
         return false;
     }
     CUTaskSchdule(task);

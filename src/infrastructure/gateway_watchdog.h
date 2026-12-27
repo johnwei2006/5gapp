@@ -1,5 +1,5 @@
-#ifndef __MONITOSOFTSERVICE_H
-#define __MONITOSOFTSERVICE_H
+#ifndef GATEWAY_WATCHDOG_H
+#define GATEWAY_WATCHDOG_H
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -13,15 +13,14 @@
  * if this thread is abnormal, the system will watchdog reboot as well.
  * Setting hardware watchdog timeout for 8s.
  */
-#define MAIN_THREAD_WATCHDOG                    "main"
-#define NETWORKMONITO_THREAD_WATCHDOG           "networkmonito"
-#define LPF_MAIN_THREAD_WATCHDOG                "lpf_main"
-#define THREAD_UP_WATCHDOG                      "thread_up"
-#define THREAD_DOWN_WATCHDOG                    "thread_down"
-#define THREAD_JIT_WATCHDOG                     "thread_jit"
-#define LOG_THREAD_WATCHDOG                     "log"
-#define SCAN_DELAY_MS                           100
-#define THREAD_MAX_COUNT                       (8000 / SCAN_DELAY_MS)
+#define WATCHDOG_OBSERVER_GATEWAY_APPLICATION   "cs_taskObserver"
+#define WATCHDOG_OBSERVER_LPF_MAIN              "lpf_main"
+#define WATCHDOG_OBSERVER_THREAD_UP             "thread_up"
+#define WATCHDOG_OBSERVER_THREAD_DOWN           "thread_down"
+#define WATCHDOG_OBSERVER_THREAD_JIT            "thread_jit"
+#define WATCHDOG_OBSERVER_LOG                   "log"
+#define WATCHDOG_SCAN_INTERVAL_MS               100
+#define WATCHDOG_OBSERVER_TIMEOUT_COUNT         (8000 / WATCHDOG_SCAN_INTERVAL_MS)
 
 #define KEEPALIVE_GPIO_PATH     "/sys/class/gpio/gpio194"
 #define KEEPALIVE_GPIO_EXPORT 	"echo 194 > /sys/class/gpio/export"
@@ -29,6 +28,9 @@
 #define KEEPALIVE_GPIO_OUT      "echo out > /sys/class/gpio/gpio194/direction"
 #define KEEPALIVE_GPIO_HIGH     "echo  1 > /sys/class/gpio/gpio194/value"
 #define KEEPALIVE_GPIO_LOW      "echo  0 > /sys/class/gpio/gpio194/value"
+#ifdef __WIN__
+#define KEEPALIVE_GPIO_LEVEL(x) ((void)(x))
+#else
 #define KEEPALIVE_GPIO_LEVEL(x) \
 do { \
 	if(x) { \
@@ -37,6 +39,7 @@ do { \
 		system(KEEPALIVE_GPIO_LOW); \
 	} \
 }while(0);
+#endif
 
 int     gateway_watchdog_feed(void* arg);
 void*   gateway_watchdog_register(const char* name, uint8_t timeout_count);

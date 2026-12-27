@@ -129,7 +129,7 @@ static void *logThread(void *p)
 
     printf("logThread start\n"); 
 
-    s_LogThreadWatchdog = gateway_watchdog_register(LOG_THREAD_WATCHDOG, THREAD_MAX_COUNT);
+    s_LogThreadWatchdog = gateway_watchdog_register(WATCHDOG_OBSERVER_LOG, WATCHDOG_OBSERVER_TIMEOUT_COUNT);
 
     while (1) {
         gateway_watchdog_feed(s_LogThreadWatchdog);
@@ -167,7 +167,7 @@ void _CULogPrintf(const char *fmt, ...)
         pthread_create(&pid, NULL, logThread, NULL);
     }
 	
-	if (M_OPTION_ENABLE_LOG == 1) {
+	if (ENABLE_UTIL_LOG == 1) {
 	    char out[10240];
 	    va_list va;     //��������� �������ָ�������ָ��
 	    va_start(va, fmt);//��VA_START���ʼ�������ն����VA_LIST������

@@ -7,21 +7,25 @@
  * 2021-1-08     XuHaiChun      the first version
  * 2021-3-11     XuHaiChun      add DBsql 
  */
-#include "Common.h"
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "Util/CULog.h"
+#include "Util/CUTask.h"
+#include "Util/CommonUtil.h"
 #include "src/infrastructure/gateway_config.h"
 #include "src/application/gateway_application.h"
 #include "src/infrastructure/gateway_watchdog.h"
 
 #ifndef __WIN__
 #include <sys/resource.h>
-#endif 
-#if EN_APPTEST_DEBUG > 0
-#include "test/httptest.h"
 #endif
 
 extern int lpf_main(int argc, char **argv);
 
-static void *packet_forwarder(void *unused)
+static void *packet_forwarder_thread(void *unused)
 {
     (void)unused;
     char program[] = "lora-gateway";
@@ -31,11 +35,11 @@ static void *packet_forwarder(void *unused)
     exit(status);
 }
 
-static void start_packet_forwarder(void)
+static void gateway_start_packet_forwarder(void)
 {
-    pthread_t pid;
- 
-    if (pthread_create(&pid, NULL, packet_forwarder, NULL) != 0) {
+    pthread_t thread;
+
+    if (pthread_create(&thread, NULL, packet_forwarder_thread, NULL) != 0) {
         _CULogPrintf("Packet forwarder thread create failed.\n");
         exit(EXIT_FAILURE);
     }
@@ -66,7 +70,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "Cannot start gateway services\n");
         return EXIT_FAILURE;
     }
-    start_packet_forwarder();
+    gateway_start_packet_forwarder();
 
     for (;;) {
         CUTaskHandle();

@@ -1,5 +1,5 @@
-#ifndef CONFIG_H
-#define CONFIG_H
+#ifndef GATEWAY_CONFIG_H
+#define GATEWAY_CONFIG_H
 #include <stdint.h>
 
 typedef struct {
@@ -33,4 +33,4 @@ const gateway_config_t *gateway_config_get(void);
 uint32_t gateway_config_gateway_id(void);
 uint32_t gateway_config_frequency_group(void);
 uint32_t gateway_config_control_frequency_hz(void);
-#endif // !CONFIG_H
+#endif // !GATEWAY_CONFIG_H

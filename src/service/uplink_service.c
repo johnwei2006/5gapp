@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include "userOptions.h"
+#include "Util/CULog.h"
 #include "src/service/history_service.h"
 
 typedef struct uplink_entry_t {
@@ -34,7 +35,7 @@ static void discard(uplink_queue_t *queue, uplink_entry_t *item)
 
 static void archive(const uplink_entry_t *item)
 {
-#if EN_HISTORY_SQLDB
+#if ENABLE_HISTORY_SQLITE
     if (!history_service_archive(item->identifier, item->text)) {
         fprintf(stderr, "Cannot archive uplink packet\n");
     }
@@ -50,7 +51,7 @@ unsigned uplink_service_pending(void)
 
 static bool enqueue_packet(char *packet, bool online)
 {
-    if (live.count >= UPLINK_LIMIT && !EN_HISTORY_SQLDB) {
+    if (live.count >= UPLINK_LIMIT && !ENABLE_HISTORY_SQLITE) {
         free(packet);
         fprintf(stderr, "Uplink queue full; dropping remaining packets\n");
         return false;
@@ -62,12 +63,13 @@ static bool enqueue_packet(char *packet, bool online)
         return false;
     }
     item->text = packet;
-#if EN_HISTORY_SQLDB
+#if ENABLE_HISTORY_SQLITE
     snprintf(item->identifier, sizeof(item->identifier), "%u-%09d", (unsigned)time(NULL), rand());
 #endif
     if (online && live.count < UPLINK_LIMIT) {
         CUListAdd(&live.head, item);
         ++live.count;
+        CULog("uplink add, queusize=%u", live.count);
     } else {
         archive(item);
         free(item->text);
@@ -78,7 +80,7 @@ static bool enqueue_packet(char *packet, bool online)
 
 void uplink_service_receive(const char *text, bool online)
 {
-    if (text && *text && (online || EN_HISTORY_SQLDB)) {
+    if (text && *text && (online || ENABLE_HISTORY_SQLITE)) {
         lora_packet_decode_uplink(text, online, enqueue_packet);
     }
 }
@@ -100,7 +102,7 @@ bool uplink_service_acknowledge(uint32_t message_id)
 
 bool uplink_service_poll(uint64_t now, publish_packets_t publish)
 {
-#if EN_HISTORY_SQLDB
+#if ENABLE_HISTORY_SQLITE
     history_service_poll(now, publish);
 #endif
     uplink_entry_t *item;

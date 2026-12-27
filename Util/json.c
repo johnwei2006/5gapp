@@ -3,9 +3,6 @@
 #include <string.h>
 #include <stdio.h>
 
-//#define J_PRINTF mprintf
-//#define J_LOG(...) J_PRINTF("json %s[%d]:", __func__, __LINE__);J_PRINTF(__VA_ARGS__);J_PRINTF("\n");
-
 #ifndef __func__
 #define __func__ __FUNCTION__
 #endif

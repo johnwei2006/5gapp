@@ -8,7 +8,6 @@
 -Ilibloragw/src
 -Ilibhttp/inc
 -Ilora_pkt_fwd/inc
--InetService
 -Isqlite
 -Ilora
--Itest
+-DENABLE_HISTORY_SQLITE=1

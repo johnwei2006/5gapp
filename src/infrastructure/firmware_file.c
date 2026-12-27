@@ -10,10 +10,10 @@
 const char *firmware_file_path(unsigned type)
 {
     switch (type) {
-    case OTA_TYPE_GW_APP: return OTA_TMP_FILE;
-    case OTA_TYPE_NODE_ACT: return OTA_TMP_ACT_FILE;
-    case OTA_TYPE_NODE_IRRI: return OTA_TMP_IRRI_FILE;
-    case OTA_TYPE_NODE_DATA: return OTA_TMP_DATA_FILE;
+    case FIRMWARE_TYPE_GATEWAY_APP: return OTA_TMP_FILE;
+    case FIRMWARE_TYPE_NODE_ACT: return OTA_TMP_ACT_FILE;
+    case FIRMWARE_TYPE_NODE_IRRIGATION: return OTA_TMP_IRRI_FILE;
+    case FIRMWARE_TYPE_NODE_DATA: return OTA_TMP_DATA_FILE;
     default: return NULL;
     }
 }

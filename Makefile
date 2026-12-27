@@ -12,18 +12,20 @@ GHTTP ?= libhttp/libghttp.a
 RADIO_SOURCES := src/service/uplink_service.c src/service/downlink_service.c \
                  src/transport/downlink_queue.c src/protocol/lora_packet_codec.c
 APP := main.c $(wildcard src/application/*.c src/transport/*.c src/protocol/*.c \
-       src/infrastructure/*.c) $(filter-out src/service/history_service.c,$(wildcard src/service/*.c)) Hisiniops.c
+       src/infrastructure/*.c) $(filter-out src/service/history_service.c,$(wildcard src/service/*.c))
 HISTORY ?= 0
 ifeq ($(HISTORY),1)
 APP += src/storage/history_database.c src/service/history_service.c sqlite/sqlite3.c
 else ifneq ($(HISTORY),0)
 $(error HISTORY must be 0 or 1)
 endif
-COMMON += -DEN_HISTORY_SQLDB=$(HISTORY)
+COMMON += -DENABLE_HISTORY_SQLITE=$(HISTORY)
 # Same SX1302 SPI variant as libloragw/Makefile, not the unrelated USB sources.
 HAL := spi i2c aux reg sx1250 sx125x sx1302 cal debug hal stts751 gps sx1302_timestamp sx1302_rx
-SOURCES := $(APP) $(wildcard Util/*.c Util/crclib/*.c lora/*.c lora_pkt_fwd/*.c \
-           mqtt/*.c netService/*.c) $(HAL:%=libloragw/src/loragw_%.c) libtools/src/tinymt32.c
+UTIL_SOURCES := Util/CULog.c Util/CUTask.c Util/CommonUtil.c Util/json.c Util/MD5.c \
+                Util/SoftdWdg.c Util/crclib/crc8.c Util/crclib/crc16.c
+SOURCES := $(APP) $(UTIL_SOURCES) $(wildcard lora/*.c lora_pkt_fwd/*.c mqtt/*.c) \
+           $(HAL:%=libloragw/src/loragw_%.c) libtools/src/tinymt32.c
 OBJECTS := $(patsubst %.c,output/obj/%.o,$(SOURCES))
 
 .PHONY: all clean

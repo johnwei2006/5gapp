@@ -108,10 +108,18 @@ const char* doubleToStr(double d)
 char* get_local_time(char* time_str, int len, struct timeval* tv)
 {
     struct tm local;
+#ifdef __WIN__
+    time_t seconds = tv ? (time_t)tv->tv_sec : 0;
+    if (!time_str || len <= 0 || !tv || !localtime_r(&seconds, &local) ||
+        !strftime(time_str, (size_t)len, "%Y-%m-%d %H:%M:%S", &local)) {
+        return "";
+    }
+#else
     if (!time_str || len <= 0 || !tv || !localtime_r(&tv->tv_sec, &local) ||
         !strftime(time_str, (size_t)len, "%Y-%m-%d %H:%M:%S", &local)) {
         return "";
     }
+#endif
     return time_str;
 }
 
@@ -127,7 +135,7 @@ typedef struct MemItem_st
 static pthread_mutex_t s_memlistLock = PTHREAD_MUTEX_INITIALIZER;
 static MemItem_t s_memlist = {.next = &s_memlist, .prev = &s_memlist};
 
-#if EN_MEMORY_DEBUG > 0
+#if ENABLE_MEMORY_DEBUG > 0
 #undef malloc
 #undef free
 

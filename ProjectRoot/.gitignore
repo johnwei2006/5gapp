@@ -1,0 +1,32 @@
+# Visual Studio workspace and user state
+/.vs/
+*.suo
+*.user
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+*.ipch/
+UpgradeLog*.htm
+
+# MSBuild output and intermediate directories
+/Intermediate/
+/x64/
+/Release/
+/5GProject/Debug/
+/5GProject/Release/
+/5GProject/x64/
+/Debug/*
+!/Debug/global_conf.json
+!/Debug/VERSION
+!/Debug/pthreadVC2.dll
+
+# Generated artifacts
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.tlog
+*.log
+lora.db*
+LoraGateway-*.txt

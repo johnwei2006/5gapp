@@ -14,7 +14,9 @@
  */
 #include "gateway_application.h"
 #include "platform_session.h"
-#include "Common.h"
+#include <stdlib.h>
+#include "Util/CULog.h"
+#include "Util/CUTask.h"
 #include "src/infrastructure/gateway_watchdog.h"
 #include "src/infrastructure/ntp_service.h"
 #include "src/transport/lora_forwarder_adapter.h"
@@ -38,7 +40,7 @@ static void gateway_application_poll(void *unused)
     static uint32_t sent;
     uint64_t now = CUTickMS();
     if (!platform_session_poll(now)) {
-        LOGERR("Platform session could not recover");
+        CULog("Platform session could not recover");
         exit(EXIT_FAILURE);
     }
     bool online = platform_session_online();
@@ -51,7 +53,7 @@ static void gateway_application_poll(void *unused)
 
 bool gateway_application_start(void)
 {
-#if EN_HISTORY_SQLDB
+#if ENABLE_HISTORY_SQLITE
     if (!history_service_start()) {
         return false;
     }
@@ -60,7 +62,8 @@ bool gateway_application_start(void)
     if (!ntp_service_initialize() || !firmware_upgrade_initialize(platform_session_report)) {
         return false;
     }
-    observer = gateway_watchdog_register("cs_taskObserver", THREAD_MAX_COUNT);
+    observer = gateway_watchdog_register(WATCHDOG_OBSERVER_GATEWAY_APPLICATION,
+        WATCHDOG_OBSERVER_TIMEOUT_COUNT);
     CUTask_t *task = CUTaskCreate(gateway_application_poll, 0, 1, NULL, CU_PRIORITYLOW);
     if (!task || !observer || !platform_session_start()) {
         return false;

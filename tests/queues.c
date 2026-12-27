@@ -54,7 +54,7 @@ static void check_downlink(void)
     assert(!lora_packet_message_type("{}"));
     assert(!lora_packet_message_type("{\"data\":\"QA==\"}"));
     assert(!lora_packet_message_type("{\"data\":\"QAAAAAAAAAAAACA=\"}"));
-    assert(lora_packet_message_type("{\"data\":\"QAAAAAAAAAAAAAA=\"}") == WAVE_MESSAGE_UNCONFIRM);
+    assert(lora_packet_message_type("{\"data\":\"QAAAAAAAAAAAAAA=\"}") == WAVE_MESSAGE_UNCONFIRMED);
     puts("PASS downlink: priority, FIFO, exact capacity, malformed data, queue cap");
 }
 

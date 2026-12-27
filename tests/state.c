@@ -53,9 +53,9 @@ int __wrap_MQTTAsync_sendMessage(MQTTAsync client, const char *topic,
     assert(root);
     const char *status = json_object_get_string(json_value_get_object(root), "status");
     if (status) {
-        downloads += !strcmp(status, DOWNLOAD_PACKET_SUCCESS);
-        failures += !strcmp(status, DOWNLOAD_OTAA_UPDATE_FAILURE);
-        successes += !strcmp(status, DOWNLOAD_OTAA_UPDATE_SUCCESS);
+        downloads += !strcmp(status, FIRMWARE_STATUS_CODE_DOWNLOAD_SUCCESS);
+        failures += !strcmp(status, FIRMWARE_STATUS_CODE_UPGRADE_FAILURE);
+        successes += !strcmp(status, FIRMWARE_STATUS_CODE_UPGRADE_SUCCESS);
     }
     json_value_free(root);
     return MQTTASYNC_SUCCESS;

@@ -1508,7 +1508,7 @@ int lpf_main(int argc, char ** argv)
     sigaction(SIGINT, &sigact, NULL); /* Ctrl-C */
     sigaction(SIGTERM, &sigact, NULL); /* default "kill" command */
 
-    s_LpfMainThreadWatchdog = gateway_watchdog_register(LPF_MAIN_THREAD_WATCHDOG, THREAD_MAX_COUNT);
+    s_LpfMainThreadWatchdog = gateway_watchdog_register(WATCHDOG_OBSERVER_LPF_MAIN, WATCHDOG_OBSERVER_TIMEOUT_COUNT);
 
     /* main loop task : statistics collection */
     while (!exit_sig && !quit_sig) {
@@ -1620,7 +1620,7 @@ void thread_up(void) {
     *(uint32_t *)(buff_up + 4) = net_mac_h;
     *(uint32_t *)(buff_up + 8) = net_mac_l;
 
-    s_ThreadUpWatchdog = gateway_watchdog_register(THREAD_UP_WATCHDOG, THREAD_MAX_COUNT);
+    s_ThreadUpWatchdog = gateway_watchdog_register(WATCHDOG_OBSERVER_THREAD_UP, WATCHDOG_OBSERVER_TIMEOUT_COUNT);
 
     while (!exit_sig && !quit_sig) {
         gateway_watchdog_feed(s_ThreadUpWatchdog);
@@ -2360,7 +2360,7 @@ void thread_down(void) {
     beacon_pkt.payload[beacon_pyld_idx++] = 0xFF &  field_crc2;
     beacon_pkt.payload[beacon_pyld_idx++] = 0xFF & (field_crc2 >> 8);
 
-    s_ThreadDownWatchdog = gateway_watchdog_register(THREAD_DOWN_WATCHDOG, THREAD_MAX_COUNT);
+    s_ThreadDownWatchdog = gateway_watchdog_register(WATCHDOG_OBSERVER_THREAD_DOWN, WATCHDOG_OBSERVER_TIMEOUT_COUNT);
 
     while (!exit_sig && !quit_sig) {
  
@@ -2639,7 +2639,7 @@ void thread_jit(void) {
 
 #define LGW_STAERR_MAXCNT 3000  
 
-    s_ThreadJitWatchdog = gateway_watchdog_register(THREAD_JIT_WATCHDOG, THREAD_MAX_COUNT);
+    s_ThreadJitWatchdog = gateway_watchdog_register(WATCHDOG_OBSERVER_THREAD_JIT, WATCHDOG_OBSERVER_TIMEOUT_COUNT);
 
     while (!exit_sig && !quit_sig) {
 
@@ -2944,17 +2944,17 @@ void thread_valid(void) {
     MSG("\nINFO: End of validation thread\n");
 }
 
-void lora_forwarder_get_counters(int* rxnb, int* rxok, int* txok, int* rxbad, int* rxnocrc)
+void lora_forwarder_get_counters(int* received_count, int* valid_count, int* transmitted_count, int* invalid_count, int* unchecked_count)
 {
     pthread_mutex_lock(&mx_meas_up);
-    *rxnb = meas_nb_rx_rcv;
-    *rxok = meas_nb_rx_ok;
-    *rxbad = meas_nb_rx_bad;
-    *rxnocrc = meas_nb_rx_nocrc;
+    *received_count = meas_nb_rx_rcv;
+    *valid_count = meas_nb_rx_ok;
+    *invalid_count = meas_nb_rx_bad;
+    *unchecked_count = meas_nb_rx_nocrc;
     pthread_mutex_unlock(&mx_meas_up);
 
     pthread_mutex_lock(&mx_meas_dw);
-    *txok = meas_nb_tx_ok;
+    *transmitted_count = meas_nb_tx_ok;
     pthread_mutex_unlock(&mx_meas_dw);
 }
 
